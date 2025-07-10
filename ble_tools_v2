@@ -1,0 +1,258 @@
+#!/usr/bin/env python3
+import traceback
+import argparse
+import subprocess
+import time
+import sys
+import re
+from bluepy.btle import Scanner, DefaultDelegate, Peripheral, BTLEException, BTLEDisconnectError, ADDR_TYPE_PUBLIC, ADDR_TYPE_RANDOM
+from tabulate import tabulate
+
+def run(cmd):
+    """Exécute une commande shell et retourne la sortie."""
+    try:
+        return subprocess.check_output(cmd, shell=True, text=True).strip()
+    except subprocess.CalledProcessError as e:
+        print(f"[ERREUR] {cmd} -> {e.output}")
+        sys.exit(1)
+
+def get_current_mac(iface):
+    output = run(f"hciconfig {iface}")
+    match = re.search(r"BD Address: ([0-9A-Fa-f:]{17})", output)
+    if match:
+        return match.group(1).upper()
+    raise RuntimeError(f"MAC Bluetooth non trouvée sur {iface}")
+
+def set_mac(iface, new_mac):
+    run(f"sudo hciconfig {iface} down")
+    run(f"sudo btmgmt public-addr {new_mac}") # TODO: à changer, on change pas l'adresse mac de l'iface qu'on veuxt
+    run(f"sudo hciconfig {iface} up")
+    time.sleep(1)
+
+class NotificationHandler(DefaultDelegate):
+    def __init__(self):
+        super().__init__()
+
+    def handleNotification(self, cHandle, data):
+        try:
+            print(f"[{hex(cHandle)}] Notification : {data.decode('utf-8')}")
+        except UnicodeDecodeError:
+            print(f"[{hex(cHandle)}] Notification : {data}")
+
+def scan_ble(timeout, hide_unknown):
+    print(f"Scan BLE... (durée : {timeout}s)")
+    scanner = Scanner()
+    devices = scanner.scan(timeout)
+
+    if not devices:
+        print("Aucun périphérique trouvé.")
+        return
+
+    table = []
+
+    for dev in devices:
+        name = dev.getValueText(9)
+        if hide_unknown and not name:
+            continue
+        addr = dev.addr.upper()
+        rssi = dev.rssi
+        table.append([addr, name or "<inconnu>", f"{rssi} dBm"])
+
+    table.sort(key=lambda x: int(x[2].split()[0]), reverse=True)
+
+    headers = ["Adresse", "Nom", "RSSI"]
+    print(tabulate(table, headers=headers, tablefmt="fancy_grid"))
+
+
+def truncate_uuid(uuid, show_all):
+    uuid_str = str(uuid)
+    return uuid_str if show_all else uuid_str[:9] + "..."
+
+def show_info(p, show_all=False):
+    try:
+        services = p.getServices()
+        table = []
+
+        for svc in services:
+            service_uuid = truncate_uuid(svc.uuid, show_all)
+            first = True
+
+            for char in svc.getCharacteristics():
+                char_uuid = truncate_uuid(char.uuid, show_all)
+                handle = hex(char.getHandle())
+                props = char.propertiesToString()
+
+                value = ""
+                if "READ" in props:
+                    try:
+                        val = char.read()
+                        try:
+                            value = val.decode("utf-8")
+                        except UnicodeDecodeError:
+                            value = val.hex()
+                    except Exception as e:
+                        value = f"[Erreur] {e}"
+
+                row = [
+                    service_uuid if first else "",
+                    char_uuid,
+                    handle,
+                    props,
+                    value
+                ]
+                table.append(row)
+                first = False
+            # D'après mes tests, les descripteurs sont qusi identiques aux caractéristiques, donc on ne les affiche pas.
+            # TODO : à dig
+            # for desc in svc.getDescriptors():
+            #     desc_uuid = truncate_uuid(desc.uuid, show_all)
+            #     handle = hex(desc.handle)
+            #     try:
+            #         value = desc.read()
+            #     except BTLEException as e:
+            #         value = b''  # ou None, selon ce que vous voulez afficher
+            #     print(f"  - Descripteur : {desc_uuid} (Handle: {handle}) : {value.decode('utf-8') if isinstance(value, bytes) else value}")
+
+        headers = ["Service", "Characteristic", "Handle", "Propriétés", "Valeur"]
+        print(tabulate(table, headers=headers, tablefmt="fancy_grid"))
+        p.disconnect()
+
+    except BTLEException as e:
+        traceback.print_exc()
+        print(f"Erreur de connexion : {e}")
+
+def read_char(p, handle):
+    try:
+        val = p.readCharacteristic(handle)
+        try:
+            print(val.decode("utf-8"))
+        except UnicodeDecodeError:
+            print(val.hex())
+        p.disconnect()
+    except Exception as e:
+        print(f"Erreur de lecture : {e}")
+
+def write_char(p, handle, data, hex_data=False, listen=False):
+    try:
+        if listen:
+            p.setDelegate(NotificationHandler())
+        value = bytes.fromhex(data) if hex_data else data.encode("utf-8")
+        p.writeCharacteristic(handle, value, withResponse=True)
+        print("Écriture réussie.")
+        if listen:
+            print(f"📡 En attente de notifications sur handle {hex(handle)}... (Ctrl+C pour quitter)")
+            while True:
+                if p.waitForNotifications(5.0):
+                    continue
+                print("⏳ En attente...")
+        p.disconnect()
+    except Exception as e:
+        print(f"Erreur d'écriture : {e}")
+
+def listen(p, handle):
+    try:
+        p.setDelegate(NotificationHandler())
+
+        p.writeCharacteristic(handle, b"\x01\x00", withResponse=True)
+        print(f"📡 En attente de notifications sur handle {hex(handle)}... (Ctrl+C pour quitter)")
+
+        while True:
+            if p.waitForNotifications(5.0):
+                continue
+            print("⏳ En attente...")
+
+    except KeyboardInterrupt:
+        print("\nArrêté par l'utilisateur.")
+    except Exception as e:
+        print(f"Erreur écoute : {e}")
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Outils BLE avec bluepy")
+
+    parser.add_argument("--spoof-mac", type=str, help="Changer l’adresse MAC Bluetooth temporairement.")
+    parser.add_argument("--iface", type=str, default="0", help="Interface Bluetooth à utiliser (par défaut: \"0\" for hci0, and if you want hci1, use \"1\").")
+    parser.add_argument("--mtu", type=int, default=23, help="Taille MTU (par défaut: 23)")
+
+    subparsers = parser.add_subparsers(dest="command", required=True)
+
+    # scan
+    scan_p = subparsers.add_parser("recon", help="Scanner les périphériques BLE")
+    scan_p.add_argument("-t", "--timeout", type=int, default=10)
+    scan_p.add_argument("-u", "--hide-unknown", action="store_true")
+
+    # info
+    info_p = subparsers.add_parser("info", help="Afficher les services et caractéristiques")
+    info_p.add_argument("mac")
+    info_p.add_argument("--all", action="store_true", help="Afficher les UUID complets")
+
+    # read
+    read_p = subparsers.add_parser("read", help="Lire une caractéristique")
+    read_p.add_argument("mac")
+    read_p.add_argument("handle", type=lambda x: int(x, 16), help="Handle (ex: 0x2a)")
+
+    # write
+    write_p = subparsers.add_parser("write", help="Écrire sur une caractéristique")
+    write_p.add_argument("mac")
+    write_p.add_argument("handle", type=lambda x: int(x, 16))
+    write_p.add_argument("data", help="Donnée à écrire (utf-8 par défaut)")
+    write_p.add_argument("--hex", action="store_true", help="La donnée est en hex")
+    write_p.add_argument("--listen", action="store_true", help="Écouter les notifications après l'écriture")
+
+    # listen
+    listen_p = subparsers.add_parser("listen", help="Écouter les notifications")
+    listen_p.add_argument("mac")
+    listen_p.add_argument("handle", type=lambda x: int(x, 16))
+
+    args = parser.parse_args()
+
+    if args.spoof_mac:
+        real_mac = get_current_mac(args.iface)
+        if not re.match(r"^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$", args.spoof_mac):
+            print("Format de MAC invalide.")
+            sys.exit(1)
+        print(f"MAC actuelle : {real_mac}")
+        set_mac(args.iface, args.spoof_mac.upper())
+        print(f"→ MAC spoofée : {args.spoof_mac.upper()}")
+
+    if args.command == "recon":
+        scan_ble(args.timeout, args.hide_unknown)       
+    else:
+        if not re.match(r"^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$", args.mac):
+            print("[ERROR] (--mac) Format de MAC invalide. Utilisez le format XX:XX:XX:XX:XX:XX.")
+            sys.exit(1)
+
+        if args.spoof_mac and not re.match(r"^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$", args.spoof_mac):
+            print("[ERROR] (--spoof-mac) Format de MAC invalide. Utilisez le format XX:XX:XX:XX:XX:XX.")
+            sys.exit(1)
+        
+        if args.iface != "0":
+            if re.match(r"^\d+$", args.iface):
+                pass
+            elif re.match(r"^hci\d+$", args.iface):
+                args.iface = args.iface.replace("hci", "")
+            elif re.match(r"/dev/hci\d+", args.iface):
+                args.iface = args.iface.replace("/dev/hci", "")
+            else:
+                print("[ERROR] (--iface) Format d'interface invalide. Utilisez '0' pour hci0, '1' pour hci1, etc.")
+                sys.exit(1)
+
+        try:
+            p = Peripheral(args.mac, addrType=ADDR_TYPE_PUBLIC, iface=args.iface) # TODO: Recheck la différence entre public et random (See section 10.8 of the Bluetooth 4.0 specification for more details.)
+        except BTLEDisconnectError:
+            print("🔁 Échec avec random, tentative avec public...")
+            p = Peripheral(args.mac, addrType=ADDR_TYPE_RANDOM, iface=args.iface)
+        if args.mtu != 23:
+            p.setMTU(args.mtu)
+            print(f"[INFO] MTU réglée à {args.mtu}")
+        if args.command == "info":
+            show_info(p, show_all=args.all)
+        elif args.command == "read":
+            read_char(p, args.handle)
+        elif args.command == "write":
+            write_char(p, args.handle, args.data, hex_data=args.hex, listen=args.listen)
+        elif args.command == "listen":
+            listen(p, args.handle)
+
+    if args.spoof_mac:
+        set_mac(args.iface, real_mac)
+        print(f"→ MAC restaurée : {real_mac}")
