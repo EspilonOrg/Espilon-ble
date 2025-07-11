@@ -39,7 +39,37 @@ class NotificationHandler(DefaultDelegate):
         except UnicodeDecodeError:
             print(f"[{hex(cHandle)}] Notification : {data}")
 
-def scan_ble(timeout, hide_unknown):
+def decode_ble_flags(flag_value):
+    """
+    Décrypte le champ Flags (AD type 0x01) d'une publicité BLE.
+    Prend un entier ou une chaîne hexadécimale (ex: '1a' ou 0x1A) et retourne les significations.
+    """
+    if isinstance(flag_value, str):
+        flag_value = int(flag_value, 16)
+    
+    results = []
+    
+    if flag_value & 0x01:
+        results.append("LE Limited Discoverable Mode")
+    if flag_value & 0x02:
+        results.append("LE General Discoverable Mode")
+    if flag_value & 0x04:
+        results.append("BR/EDR Not Supported")
+    if flag_value & 0x08:
+        results.append("Simultaneous LE and BR/EDR (Controller)")
+    if flag_value & 0x10:
+        results.append("Simultaneous LE and BR/EDR (Host)")
+    if flag_value & 0xE0:
+        results.append("Reserved bits set (unexpected)")
+    
+    if not results:
+        results.append("Aucun flag connu activé")
+    
+    return results
+
+    
+
+def scan_ble(mac, timeout, hide_unknown=False, full=False):
     print(f"Scan BLE... (durée : {timeout}s)")
     scanner = Scanner()
     devices = scanner.scan(timeout)
@@ -48,21 +78,55 @@ def scan_ble(timeout, hide_unknown):
         print("Aucun périphérique trouvé.")
         return
 
-    table = []
+    if mac is not None:
+        table = []
 
-    for dev in devices:
-        name = dev.getValueText(9)
-        if hide_unknown and not name:
-            continue
-        addr = dev.addr.upper()
-        rssi = dev.rssi
-        table.append([addr, name or "<inconnu>", f"{rssi} dBm"])
+        for dev in devices:
+            print(dev.getScanData())
+            name = dev.getValueText(9)
+            if hide_unknown and not name:
+                continue
+            addr = dev.addr.upper()
+            rssi = dev.rssi
+            row = [
+                addr,
+                name or "<inconnu>",
+                dev.addrType,
+                dev.connectable,
+                dev.updateCount,
+                f"/dev/hci{dev.iface}",
+                f"{rssi} dBm"
+            ]
+            table.append(row)
 
-    table.sort(key=lambda x: int(x[2].split()[0]), reverse=True)
+        # Tri par RSSI
+        table.sort(key=lambda x: int(x[6].split()[0]), reverse=True)
 
-    headers = ["Adresse", "Nom", "RSSI"]
-    print(tabulate(table, headers=headers, tablefmt="fancy_grid"))
-
+        if full:
+            headers = ["Adresse", "Name", "Type", "Connectable", "Paquets", "iface", "RSSI"]
+            print(tabulate(table, headers=headers, tablefmt="fancy_grid"))
+        else:
+            filtered_table = [[row[0], row[1], row[6]] for row in table]
+            headers = ["Adresse", "Name", "RSSI"]
+            print(tabulate(filtered_table, headers=headers, tablefmt="fancy_grid"))
+    else:
+        for dev in devices:
+            if dev.addr.upper() == mac.upper(): # TODO
+                name = dev.getValueText(9)
+                if hide_unknown and not name:
+                    continue
+                addr = dev.addr.upper()
+                rssi = dev.rssi
+                flags = dev.getValueText(0x01)
+                flags_decoded = decode_ble_flags(flags) if flags else ["Aucun flag"]
+                print(f"Adresse : {addr}")
+                print(f"Nom : {name or '<inconnu>'}")
+                print(f"Type : {dev.addrType}")
+                print(f"Connectable : {dev.connectable}")
+                print(f"Paquets : {dev.updateCount}")
+                print(f"Interface : /dev/hci{dev.iface}")
+                print(f"Flags : {', '.join(flags_decoded)}")
+                print(f"RSSI : {rssi} dBm")
 
 def truncate_uuid(uuid, show_all):
     uuid_str = str(uuid)
@@ -169,6 +233,7 @@ def listen(p, handle):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Outils BLE avec bluepy")
 
+    parser.add_argument("--addr-type", type=str, choices=["public", "random"], default="public", help="Type d'adresse Bluetooth (par défaut: public)")
     parser.add_argument("--spoof-mac", type=str, help="Changer l’adresse MAC Bluetooth temporairement.")
     parser.add_argument("--iface", type=str, default="0", help="Interface Bluetooth à utiliser (par défaut: \"0\" for hci0, and if you want hci1, use \"1\").")
     parser.add_argument("--mtu", type=int, default=23, help="Taille MTU (par défaut: 23)")
@@ -177,8 +242,10 @@ if __name__ == "__main__":
 
     # scan
     scan_p = subparsers.add_parser("recon", help="Scanner les périphériques BLE")
+    scan_p.add_argument("mac", required=False, default=None, help="Adresse MAC du périphérique à scanner (optionnel)")
     scan_p.add_argument("-t", "--timeout", type=int, default=10)
     scan_p.add_argument("-u", "--hide-unknown", action="store_true")
+    scan_p.add_argument("--full", action="store_true", help="Afficher les UUID complets")
 
     # info
     info_p = subparsers.add_parser("info", help="Afficher les services et caractéristiques")
@@ -214,12 +281,14 @@ if __name__ == "__main__":
         set_mac(args.iface, args.spoof_mac.upper())
         print(f"→ MAC spoofée : {args.spoof_mac.upper()}")
 
+    if args.mac is not None and not re.match(r"^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$", args.mac):
+        print("[ERROR] (--mac) Format de MAC invalide. Utilisez le format XX:XX:XX:XX:XX:XX.")
+        sys.exit(1)
+    
     if args.command == "recon":
-        scan_ble(args.timeout, args.hide_unknown)       
+        scan_ble(args.mac, args.timeout, args.hide_unknown, args.full)       
     else:
-        if not re.match(r"^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$", args.mac):
-            print("[ERROR] (--mac) Format de MAC invalide. Utilisez le format XX:XX:XX:XX:XX:XX.")
-            sys.exit(1)
+        i
 
         if args.spoof_mac and not re.match(r"^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$", args.spoof_mac):
             print("[ERROR] (--spoof-mac) Format de MAC invalide. Utilisez le format XX:XX:XX:XX:XX:XX.")
@@ -237,10 +306,12 @@ if __name__ == "__main__":
                 sys.exit(1)
 
         try:
-            p = Peripheral(args.mac, addrType=ADDR_TYPE_PUBLIC, iface=args.iface) # TODO: Recheck la différence entre public et random (See section 10.8 of the Bluetooth 4.0 specification for more details.)
+            p = Peripheral(args.mac, addrType=args.addrType, iface=args.iface) # TODO: Recheck la différence entre public et random (See section 10.8 of the Bluetooth 4.0 specification for more details.)
         except BTLEDisconnectError:
-            print("🔁 Échec avec random, tentative avec public...")
-            p = Peripheral(args.mac, addrType=ADDR_TYPE_RANDOM, iface=args.iface)
+            before_type = args.addrType
+            args.addrType = ADDR_TYPE_PUBLIC if args.addrType == "random" else ADDR_TYPE_RANDOM
+            print(f"Échec avec {before_type}, tentative avec {args.addrType}...")
+            p = Peripheral(args.mac, addrType=args.addrType, iface=args.iface)
         if args.mtu != 23:
             p.setMTU(args.mtu)
             print(f"[INFO] MTU réglée à {args.mtu}")
