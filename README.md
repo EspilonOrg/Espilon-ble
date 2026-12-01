@@ -602,6 +602,8 @@ python ble_tools.py report AC:EB:E6:DA:26:8A                 # Markdown sur la s
 python ble_tools.py report AC:EB:E6:DA:26:8A -o device.md    # écrit dans un fichier
 python ble_tools.py report AC:EB:E6:DA:26:8A --json -o d.json # format JSON
 python ble_tools.py report AC:EB:E6:DA:26:8A --no-scan        # sans pré-scan (plus rapide)
+python ble_tools.py report AC:EB:E6:DA:26:8A --json -o base.json  # 1. baseline
+python ble_tools.py report AC:EB:E6:DA:26:8A --diff base.json     # 2. quoi a changé ?
 ```
 
 | Option | Rôle |
@@ -611,10 +613,20 @@ python ble_tools.py report AC:EB:E6:DA:26:8A --no-scan        # sans pré-scan (
 | `-t, --timeout <s>` | Durée du pré-scan advertising (défaut : 8 s) |
 | `--no-scan` | Sauter le pré-scan (pas de section advertising) |
 | `--values` | Inclure les valeurs lues — ⚠️ **peut révéler des flags CTF** |
+| `--diff <baseline.json>` | Comparer à un rapport JSON antérieur au lieu d'afficher le rapport |
 
 Le JSON contient `target` (advertising), `gatt.services[]`, `audit[]` (mêmes
 enregistrements que `audit --json`) et `summary` — directement exploitable pour
 un diff ou un rapport. Les valeurs ne sont présentes **que** si `--values`.
+
+**`--diff` (régression / avant-après).** Un `report --json -o base.json` sert de
+**baseline** ; plus tard, `report --diff base.json <mac>` rejoue l'analyse et
+n'affiche **que ce qui a changé** : champs d'advertising stables (type d'adresse,
+flags, UUIDs, MTU), caractéristiques **ajoutées / retirées / modifiées** (propriétés,
+descripteurs), et changements d'**accès** par handle (sévérité, code ATT, taille).
+Les champs volatils (RSSI, tx power, horodatage, valeurs) sont ignorés. **Code de
+sortie `2`** s'il y a des différences, `0` sinon — pratique comme garde de régression
+(ex. avant/après mise à jour firmware ou appairage). Honore `--format json`.
 
 ### doctor : diagnostiquer l'environnement
 

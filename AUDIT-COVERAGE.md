@@ -47,7 +47,7 @@ Priorités : **P1** cœur de l'audit · **P2** confort/profondeur · **P3** avan
 | **Audit au niveau descripteur** (pas que chars) | ⬜ P1 | étendre `audit` |
 | **Probe d'écriture** encadré (guard-rails handles) | 🟡 | `audit --probe-write` (déjà posé) → élargir/sécuriser |
 | Distinguer **auth vs chiffrement vs autorisation** dans le verdict | 🟡 | affiner le libellé par code ATT |
-| **Diff/baseline** entre deux audits (régression, avant/après firmware) | ⬜ P1 | `audit --diff baseline.json` |
+| **Diff/baseline** entre deux audits (régression, avant/après firmware) | ✅ | `report --diff baseline.json` (exit 2 si diff) |
 
 ## D. Sécurité / appairage (SMP)
 
@@ -108,7 +108,7 @@ Priorités : **P1** cœur de l'audit · **P2** confort/profondeur · **P3** avan
 | Export Markdown lisible | ✅ | `report --format md` |
 | Export HTML | ⬜ P2 | `report --format html` |
 | Rapport incluant `audit --pair` | ⬜ P2 | `report --pair` |
-| Baseline + comparaison dans le temps | ⬜ P1 | voir C (diff) ; `report --json` sert de baseline |
+| Baseline + comparaison dans le temps | ✅ | `report --diff` ; `report --json` sert de baseline |
 
 ## J. Hors scope « client GATT » (🔧 matériel / outils tiers)
 
@@ -127,9 +127,9 @@ Priorités : **P1** cœur de l'audit · **P2** confort/profondeur · **P3** avan
 
 1. ✅ **`report <mac>`** (fait) — advertising + GATT + audit en MD/JSON, lecture
    seule. Le JSON sert de baseline pour le diff.
-2. **P1 — baseline/diff** (`audit --diff baseline.json` ou `report --diff`) :
-   rejouer et pointer les changements (régression firmware, avant/après
-   pairing). Testable sous Windows (logique JSON pure).
+2. ✅ **`report --diff baseline.json`** (fait) — rejoue l'analyse et pointe les
+   changements (advertising stable, GATT ajout/retrait/modif, accès par handle) ;
+   code de sortie `2` si différences. Testé sous Windows contre le vrai ESP32.
 3. **P1 — décodage advertising enrichi** (section A) : le type d'adresse et les
    flags sont déjà dans `report` ; reste le lookup Company ID et le détail des
    AD structures. *(type d'adresse fin/RPA : mieux côté Linux)*
@@ -138,8 +138,8 @@ Priorités : **P1** cœur de l'audit · **P2** confort/profondeur · **P3** avan
 5. **P2** : descripteurs audités (pas que listés), multi-`listen`, bornes de
    `brute`, `report --format html`, `report --pair`.
 
-> Repère plateforme : #2 et une partie de #3 se font **sous Windows** (contre
-> le vrai appareil) ; #4 et le type d'adresse fin demandent **Linux/BlueZ**.
+> Repère plateforme : une partie de #3 se fait **sous Windows** (contre le vrai
+> appareil) ; #4 et le type d'adresse fin demandent **Linux/BlueZ**.
 
 > Garde-fou CTF : tout développement se teste sur handles **non-challenge**
 > (`0x29`, `0x2b`) ou en lecture seule (`recon`/`info`/`listen`/`audit`).

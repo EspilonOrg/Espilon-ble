@@ -1010,24 +1010,189 @@ def _report_markdown(rep):
     return "\n".join(out)
 
 
+# ----- diff entre deux rapports (baseline JSON vs rapport courant) -----
+
+def _char_index(rep):
+    return {c["handle"]: c for s in rep["gatt"]["services"] for c in s["characteristics"]}
+
+
+def _read_sig(r):
+    """Signature comparable de l'accès en lecture (ignore les champs volatils)."""
+    if r is None:
+        return None
+    return ("ok", r.get("length")) if r.get("ok") else ("err", r.get("att_code"))
+
+
+def _read_label(r):
+    if r is None:
+        return "—"
+    if r.get("ok"):
+        return f"clair ({r.get('length')} o)"
+    return f"0x{r.get('att_code'):02x} {r.get('att_name')}"
+
+
+def _chg(a, b):
+    return {"from": a, "to": b} if a != b else None
+
+
+def _report_diff(base, cur):
+    """Compare deux rapports : advertising stable, structure GATT, accès.
+    Les champs volatils (RSSI, tx_power, horodatage, valeurs) sont ignorés."""
+    diff = {"baseline_generated_at": base.get("generated_at"),
+            "current_generated_at": cur.get("generated_at"),
+            "target": {}, "gatt": {"added": [], "removed": [], "changed": []},
+            "audit": {"changed": []}}
+    tb, tc = base.get("target", {}), cur.get("target", {})
+    for f in ("name", "addr_type", "connectable"):
+        c = _chg(tb.get(f), tc.get(f))
+        if c:
+            diff["target"][f] = c
+    for f in ("flags", "service_uuids"):
+        a, b = sorted(tb.get(f) or []), sorted(tc.get(f) or [])
+        if a != b:
+            diff["target"][f] = {"from": a, "to": b}
+    if (tb.get("manufacturer_data") or {}) != (tc.get("manufacturer_data") or {}):
+        diff["target"]["manufacturer_data"] = {"from": tb.get("manufacturer_data"),
+                                                "to": tc.get("manufacturer_data")}
+    cm = _chg(base.get("summary", {}).get("mtu"), cur.get("summary", {}).get("mtu"))
+    if cm:
+        diff["target"]["mtu"] = cm
+
+    cb, cc = _char_index(base), _char_index(cur)
+    for h in sorted(cc.keys() - cb.keys()):
+        diff["gatt"]["added"].append({"handle": h, "uuid": cc[h]["uuid"], "name": cc[h]["name"]})
+    for h in sorted(cb.keys() - cc.keys()):
+        diff["gatt"]["removed"].append({"handle": h, "uuid": cb[h]["uuid"], "name": cb[h]["name"]})
+    for h in sorted(cb.keys() & cc.keys()):
+        a, b = cb[h], cc[h]
+        entry = {"handle": h, "uuid": b["uuid"], "name": b["name"]}
+        if sorted(a["properties"]) != sorted(b["properties"]):
+            entry["properties"] = {"from": sorted(a["properties"]), "to": sorted(b["properties"])}
+        da = sorted((d["handle"], d["uuid"]) for d in a.get("descriptors", []))
+        db = sorted((d["handle"], d["uuid"]) for d in b.get("descriptors", []))
+        if da != db:
+            entry["descriptors"] = {"from": [d["name"] for d in a.get("descriptors", [])],
+                                    "to": [d["name"] for d in b.get("descriptors", [])]}
+        if len(entry) > 3:
+            diff["gatt"]["changed"].append(entry)
+
+    ab = {r["handle"]: r for r in base.get("audit", [])}
+    ac = {r["handle"]: r for r in cur.get("audit", [])}
+    for h in sorted(ab.keys() & ac.keys()):
+        a, b = ab[h], ac[h]
+        entry = {"handle": h, "uuid": b["uuid"]}
+        cs = _chg(a.get("severity"), b.get("severity"))
+        if cs:
+            entry["severity"] = cs
+        cv = _chg(a.get("verdict"), b.get("verdict"))
+        if cv:
+            entry["verdict"] = cv
+        if _read_sig(a.get("read")) != _read_sig(b.get("read")):
+            entry["read"] = {"from": _read_label(a.get("read")), "to": _read_label(b.get("read"))}
+        if len(entry) > 2:
+            diff["audit"]["changed"].append(entry)
+    return diff
+
+
+def _diff_has_changes(diff):
+    g, a = diff["gatt"], diff["audit"]
+    return bool(diff["target"] or g["added"] or g["removed"] or g["changed"] or a["changed"])
+
+
+def _fmt(v):
+    if v is None:
+        return "∅"
+    if isinstance(v, list):
+        return ", ".join(map(str, v)) or "∅"
+    return str(v)
+
+
+def _diff_markdown(diff):
+    out = ["# Diff rapport BLE",
+           f"_baseline : {diff['baseline_generated_at']} → actuel : {diff['current_generated_at']}_", ""]
+    if diff["target"]:
+        rows = [[f, _fmt(c["from"]), _fmt(c["to"])] for f, c in diff["target"].items()]
+        out += ["## Appareil", "",
+                tabulate(rows, headers=["Champ", "Avant", "Après"], tablefmt="github"), ""]
+    g = diff["gatt"]
+    if g["added"] or g["removed"] or g["changed"]:
+        out += ["## GATT", ""]
+        for ch in g["added"]:
+            out.append(f"- ➕ **ajoutée** 0x{ch['handle']:04x} {ch['name']}")
+        for ch in g["removed"]:
+            out.append(f"- ➖ **retirée** 0x{ch['handle']:04x} {ch['name']}")
+        for ch in g["changed"]:
+            parts = []
+            if "properties" in ch:
+                parts.append(f"props {_fmt(ch['properties']['from'])} → {_fmt(ch['properties']['to'])}")
+            if "descriptors" in ch:
+                parts.append(f"descripteurs {_fmt(ch['descriptors']['from'])} → {_fmt(ch['descriptors']['to'])}")
+            out.append(f"- ✏️ 0x{ch['handle']:04x} {ch['name']} : " + " ; ".join(parts))
+        out.append("")
+    if diff["audit"]["changed"]:
+        rows = []
+        for r in diff["audit"]["changed"]:
+            desc = []
+            if "severity" in r:
+                desc.append(f"sévérité {r['severity']['from']}→{r['severity']['to']}")
+            if "read" in r:
+                desc.append(f"lecture {r['read']['from']}→{r['read']['to']}")
+            if "verdict" in r and "severity" not in r:
+                desc.append("verdict modifié")
+            rows.append([f"0x{r['handle']:04x}", uuid_label(r["uuid"]), " ; ".join(desc)])
+        out += ["## Audit d'accès", "",
+                tabulate(rows, headers=["Handle", "Caractéristique", "Changement"], tablefmt="github"), ""]
+    if not _diff_has_changes(diff):
+        out.append("✅ **Aucun changement** par rapport à la baseline.")
+    return "\n".join(out)
+
+
+def _emit_report(text, output, kind, extra=""):
+    if output:
+        with open(output, "w", encoding="utf-8") as f:
+            f.write(text + "\n")
+        print(f"[OK] {kind} écrit dans {output}{extra}.")
+    else:
+        print(text)
+
+
 async def report(client, args, adv):
     """Rapport consolidé d'un appareil : advertising (pré-scan) + structure GATT
     + audit d'accès (lecture seule). N'écrit rien sur l'appareil. Par défaut,
-    n'inclut aucune valeur lue (--values pour les ajouter)."""
+    n'inclut aucune valeur lue (--values pour les ajouter). Avec --diff, compare
+    à un rapport JSON antérieur au lieu d'afficher le rapport complet."""
     show_values = getattr(args, "values", False)
     chars = [c for svc in client.services for c in svc.characteristics]
     _, records = await _audit_pass(client, chars, False, None, show_values)
     rep = _report_build(args.mac, adv, _gatt_structure(client), records,
                         getattr(client, "mtu_size", None))
+
+    baseline = getattr(args, "diff", None)
+    if baseline:
+        try:
+            with open(baseline, encoding="utf-8") as f:
+                base = json.load(f)
+        except (OSError, json.JSONDecodeError) as e:
+            print(f"[ERREUR] Baseline illisible ({baseline}) : {e}")
+            sys.exit(1)
+        if not (isinstance(base, dict) and "gatt" in base and "audit" in base):
+            print(f"[ERREUR] {baseline} n'est pas un rapport JSON (généré par 'report --json').")
+            sys.exit(1)
+        diff = _report_diff(base, rep)
+        changed = _diff_has_changes(diff)
+        status = "différences détectées" if changed else "identique à la baseline"
+        text = (json.dumps(diff, indent=2, ensure_ascii=False)
+                if args.format == "json" else _diff_markdown(diff))
+        _emit_report(text, args.output, "Diff", f" ({status})")
+        if not args.output and args.format == "json":
+            print("⚠️  Des différences ont été détectées." if changed
+                  else "✅ Identique à la baseline.", file=sys.stderr)
+        sys.exit(2 if changed else 0)
+
     text = (json.dumps(rep, indent=2, ensure_ascii=False)
             if args.format == "json" else _report_markdown(rep))
-    if args.output:
-        with open(args.output, "w", encoding="utf-8") as f:
-            f.write(text + "\n")
-        print(f"[OK] Rapport écrit dans {args.output} "
-              f"({len(records)} caractéristique(s), format {args.format}).")
-    else:
-        print(text)
+    _emit_report(text, args.output, "Rapport",
+                 f" ({len(records)} caractéristique(s), format {args.format})")
 
 
 async def run_command(client, args, handle, uuid):
@@ -1420,6 +1585,7 @@ def build_parser():
     report_p.add_argument("-t", "--timeout", type=float, default=8, help="Durée du pré-scan advertising en s (défaut : 8 ; 0 avec --no-scan)")
     report_p.add_argument("--no-scan", action="store_true", help="Sauter le pré-scan advertising (plus rapide, pas de section advertising)")
     report_p.add_argument("--values", action="store_true", help="Inclure les valeurs lues (⚠️ peut révéler des flags CTF)")
+    report_p.add_argument("--diff", metavar="BASELINE.json", help="Comparer à un rapport JSON antérieur (report --json) et afficher les changements (code de sortie 2 si différences)")
 
     shell_p = sub.add_parser("shell", help="Session interactive : une seule connexion pour plusieurs commandes")
     shell_p.add_argument("mac")
