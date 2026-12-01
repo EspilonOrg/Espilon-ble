@@ -30,7 +30,7 @@ couverture d'un audit BLE complet + roadmap) et
   - [write : écrire](#write--écrire)
   - [listen : écouter les notifications](#listen--écouter-les-notifications)
   - [brute : essayer une plage de valeurs](#brute--essayer-une-plage-de-valeurs)
-  - [audit : accès réel et protections](#audit--accès-réel-et-protections)
+  - [audit : escalade par niveaux](#audit--escalade-par-niveaux)
   - [pair / unpair : appairage](#pair--unpair--appairage)
   - [shell : session interactive](#shell--session-interactive)
   - [report : rapport consolidé](#report--rapport-consolidé)
@@ -473,20 +473,43 @@ un redémarrage de la carte la restaure).
 
 ---
 
-### audit : accès réel et protections
+### audit : escalade par niveaux
+
+`audit <niveaux> <mac>` : on choisit **le ou les niveaux** d'intrusivité, du
+moins au plus visible pour la cible. Chaque niveau est **indépendant** —
+`audit gatt` ne fait que le GATT, `audit passif` ne fait que l'écoute — et on
+les **compose** avec une virgule (ordre canonique respecté) ou `tout`.
 
 ```
-python ble_tools.py audit AC:EB:E6:DA:26:8A
-python ble_tools.py audit AC:EB:E6:DA:26:8A 0x29 0x2b   (seulement ces handles)
-python ble_tools.py audit AC:EB:E6:DA:26:8A 0x2b --probe-write
-python ble_tools.py audit AC:EB:E6:DA:26:8A --pair           (audit → appairage → ré-audit, en une commande)
-python ble_tools.py audit AC:EB:E6:DA:26:8A --json > rapport.json
+python ble_tools.py audit passif AC:EB:E6:DA:26:8A      (écoute advertising — aucun paquet émis)
+python ble_tools.py audit actif AC:EB:E6:DA:26:8A       (scan actif SCAN_REQ — pas de connexion)
+python ble_tools.py audit gatt AC:EB:E6:DA:26:8A        (connexion + lecture des caractéristiques)
+python ble_tools.py audit gatt AC:EB:E6:DA:26:8A 0x29 0x2b   (seulement ces handles)
+python ble_tools.py audit appairage AC:EB:E6:DA:26:8A   (audit → appairage SMP → ré-audit)
+python ble_tools.py audit ecriture AC:EB:E6:DA:26:8A 0x2b --probe-data test   (probe d'écriture, handles obligatoires)
+python ble_tools.py audit passif,gatt AC:EB:E6:DA:26:8A (plusieurs niveaux d'un coup)
+python ble_tools.py audit tout AC:EB:E6:DA:26:8A        (passif + actif + gatt + appairage ; écriture reste explicite)
+python ble_tools.py audit gatt AC:EB:E6:DA:26:8A --json > rapport.json
 ```
+
+| Niveau | Intrusivité | Ce qu'il fait |
+|---|---|---|
+| `passif` | 🟢 aucun paquet émis | écoute l'advertising seul (comme `recon`) |
+| `actif` | 🟡 `SCAN_REQ` émis | scan actif, provoque `SCAN_RSP`, **pas de connexion** |
+| `gatt` | ⚡ connexion visible | se connecte (`CONNECT_IND`) et lit les caractéristiques |
+| `appairage` | 🔐 SMP | audite, **appaire**, ré-audite, montre ce que le lien chiffré débloque |
+| `ecriture` | ✍️ modifie l'appareil | probe d'écriture encadré (réécrit la valeur lue) |
+
+`tout` = `passif,actif,gatt,appairage` (l'**écriture** reste toujours à demander
+explicitement). Les niveaux sans connexion (`passif`/`actif`) et ceux qui en
+exigent une (`gatt`/`appairage`/`ecriture`) peuvent se mélanger : une seule
+connexion est ouverte, et seulement si un niveau connecté est demandé — `audit
+passif,actif <mac>` n'émet donc rien du tout.
 
 Là où `info` affiche les propriétés que l'appareil **annonce** (R, W, N…),
-`audit` **vérifie** ce qu'on peut réellement faire sans appairage. Pour chaque
-caractéristique (ou seulement les handles passés en argument), il tente une
-lecture, classe la réponse, et en déduit un verdict :
+le niveau `gatt` **vérifie** ce qu'on peut réellement faire sans appairage. Pour
+chaque caractéristique (ou seulement les handles passés en argument), il tente
+une lecture, classe la réponse, et en déduit un verdict :
 
 - **⚠️ lisible / inscriptible en clair** — l'accès marche sans aucune sécurité.
   C'est la découverte typique d'un pentest. Un accès qui réussit alors qu'il
@@ -498,27 +521,27 @@ lecture, classe la réponse, et en déduit un verdict :
 - sinon, le code ATT exact est rapporté (`Read/Write Not Permitted`,
   `Request Not Supported`…), qui relève de la permission, pas de la sécurité.
 
-Par défaut l'audit est en **lecture seule** (sans danger). `--probe-write`
-teste aussi l'écriture : il **réécrit la valeur lue** (le moins destructif) et,
-pour les caractéristiques write-only, n'écrit que si on fournit `--probe-data`.
+Les niveaux `passif` / `actif` / `gatt` / `appairage` sont **sans écriture**
+(sans danger). Seul le niveau `ecriture` modifie l'appareil : il **réécrit la
+valeur lue** (le moins destructif) et, pour les caractéristiques write-only,
+n'écrit que si on fournit `--probe-data`.
 
 > ⚠️ **Écrire sur une cible inconnue est risqué** : une écriture peut déclencher
 > une action, un redémarrage, un retour usine ou un passage en DFU, même en
 > réécrivant la valeur lue (certaines caractéristiques sont des *commandes* où
-> seul le fait d'écrire compte). Pour cette raison, `--probe-write` **exige des
+> seul le fait d'écrire compte). Pour cette raison, `audit ecriture` **exige des
 > handles explicites** et refuse d'écrire sur tout l'appareil. Pour forcer une
-> écriture en masse malgré tout, il faut `--probe-write-all`.
+> écriture en masse malgré tout, il faut `--ecrire-tout`.
 
 | Option | Effet |
 |---|---|
-| `[handles...]` | N'auditer que ces handles (défaut : toutes les caractéristiques, en lecture) |
+| `[handles...]` | N'auditer que ces handles (défaut : toutes les caractéristiques) |
 | `--uuid U` | Auditer la caractéristique d'UUID `U` (répétable) |
-| `--probe-write` | Tester aussi l'écriture (réécrit la valeur lue) — **handles obligatoires** |
-| `--probe-write-all` | Forcer le test d'écriture sur **toutes** les caractéristiques (dangereux) |
-| `--probe-data D` | Donnée à écrire pour les caractéristiques write-only |
-| `--pair` | Enchaîner audit → appairage → ré-audit et montrer ce qui se débloque (bleak uniquement) |
+| `--probe-data D` | Donnée à écrire (niveau `ecriture`) pour les caractéristiques write-only |
+| `--ecrire-tout` | Forcer le niveau `ecriture` sur **toutes** les caractéristiques (dangereux) |
+| `-t, --timeout` | Durée du scan pour les niveaux `passif`/`actif` (défaut : 8 s) |
 | `--values` | Afficher les valeurs lues (par défaut, seulement l'accès et la taille) |
-| `--json` | Sortie JSON, pour un rapport (les `[INFO]` partent sur stderr) |
+| `--json` | Sortie JSON par niveau (bannières et `[INFO]` partent sur stderr) |
 
 **Ce que l'audit ne voit pas.** Le *mode* d'appairage (Just Works / Passkey,
 Legacy / Secure Connections, taille de clé) se négocie dans **SMP**, sous le
@@ -531,20 +554,20 @@ avec `btmon` (BlueZ) ou un sniffer (nRF52840 / Sniffle). Le type d'adresse
 ### pair / unpair : appairage
 
 ```
-python ble_tools.py audit  AC:EB:E6:DA:26:8A        (avant : ce qui est accessible en clair)
+python ble_tools.py audit gatt AC:EB:E6:DA:26:8A    (avant : ce qui est accessible en clair)
 python ble_tools.py pair   AC:EB:E6:DA:26:8A        (appairer → lien chiffré)
-python ble_tools.py audit  AC:EB:E6:DA:26:8A        (après : ce qui s'ouvre une fois appairé)
+python ble_tools.py audit gatt AC:EB:E6:DA:26:8A    (après : ce qui s'ouvre une fois appairé)
 python ble_tools.py unpair AC:EB:E6:DA:26:8A        (revenir à l'état non appairé)
 ```
 
 `pair` lance l'appairage **SMP** : l'appareil et le système négocient la méthode
 (Just Works / Passkey / LE Secure Connections) et, en cas de succès, le lien
-devient chiffré. C'est le complément d'[`audit`](#audit--accès-réel-et-protections) :
+devient chiffré. C'est le complément d'[`audit`](#audit--escalade-par-niveaux) :
 on audite une première fois (quelles caractéristiques répondent `🔒 protégé`),
 on appaire, puis on ré-audite pour voir lesquelles s'ouvrent une fois le lien
 chiffré. `unpair` supprime l'appairage/bonding et revient à l'état de départ.
 
-> 💡 **Raccourci.** [`audit --pair`](#audit--accès-réel-et-protections) fait ces
+> 💡 **Raccourci.** [`audit appairage`](#audit--escalade-par-niveaux) fait ces
 > trois étapes en une seule commande : audit avant, appairage, ré-audit après,
 > puis la liste des caractéristiques débloquées par le lien chiffré. L'appareil
 > **reste appairé** à la fin — faites `unpair` pour revenir à l'état initial.

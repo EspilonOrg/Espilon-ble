@@ -6,14 +6,14 @@ sur une vraie machine Linux avec un adaptateur Bluetooth 4.0+ allumé.
 > Pour la vision d'ensemble (toutes les dimensions d'un audit BLE, l'existant
 > vs le reste à développer) : [AUDIT-COVERAGE.md](AUDIT-COVERAGE.md).
 > Cette checklist-ci valide **l'existant** ; au fur et à mesure que de
-> nouvelles commandes arrivent (ex. `report`, `audit --diff`), ajouter leur
+> nouvelles commandes arrivent (ex. `report`, `report --diff`), ajouter leur
 > ligne de test ici.
 
 Cible de référence : BLE CTF ESP32 — MAC `AC:EB:E6:DA:26:8A`, nom `BLECTF_268A`.
 
 > ⚠️ **Pas de spoil du CTF.** Pour tout ce qui écrit/teste sur la cible, se
 > limiter aux handles **non-challenge** : `0x29` (score) et `0x2b` (submit).
-> `recon`, `info`, `listen` et `audit` en lecture seule sont OK partout.
+> `recon`, `info`, `listen` et `audit passif|actif|gatt` sont OK partout.
 > Ne jamais lire/divulguer la valeur d'un handle de flag.
 
 ---
@@ -37,18 +37,28 @@ Cible de référence : BLE CTF ESP32 — MAC `AC:EB:E6:DA:26:8A`, nom `BLECTF_26
 - [ ] `python ble_tools.py write AC:EB:E6:DA:26:8A 0x2b -d "test"` → écriture acceptée
       (handle submit, pas un flag)
 
-## 2. audit (accès réel vs annoncé)
+## 2. audit — escalade par niveaux
 
-- [ ] `python ble_tools.py audit AC:EB:E6:DA:26:8A` → chaque char classée
+- [ ] `python ble_tools.py audit passif AC:EB:E6:DA:26:8A` → bannière 🟢, écoute
+      advertising, **aucune connexion** ouverte
+- [ ] `python ble_tools.py audit actif AC:EB:E6:DA:26:8A` → bannière 🟡, scan
+      actif (`SCAN_REQ`), toujours pas de connexion
+- [ ] `python ble_tools.py audit gatt AC:EB:E6:DA:26:8A` → chaque char classée
       (clair / protégé, mapping erreurs ATT : 0x05, 0x08, 0x0c, 0x0f)
-- [ ] `audit --json` → JSON bien formé, exploitable
+- [ ] `python ble_tools.py audit passif,gatt AC:EB:E6:DA:26:8A` → les deux phases
+      (scan puis table GATT) à la suite
+- [ ] `python ble_tools.py audit gatt AC:EB:E6:DA:26:8A --json` → JSON par niveau
+      bien formé ; bannières/`[INFO]` sur **stderr** (stdout = JSON pur)
+- [ ] `python ble_tools.py audit ecriture AC:EB:E6:DA:26:8A` → **[REFUS]** (pas de
+      handle) ; puis `audit ecriture AC:EB:E6:DA:26:8A 0x2b --probe-data test`
+      → probe d'écriture sur le handle submit (pas un flag)
 
-## 3. audit --pair (appairage SMP, bleak uniquement)
+## 3. audit appairage (appairage SMP, bleak uniquement)
 
-- [ ] `python ble_tools.py audit --pair AC:EB:E6:DA:26:8A`
+- [ ] `python ble_tools.py audit appairage AC:EB:E6:DA:26:8A`
       → avant / appairage / après / diff des chars débloquées
 - [ ] `python ble_tools.py unpair AC:EB:E6:DA:26:8A` → revient à l'état non appairé
-- [ ] `python ble_tools.py audit --pair --backend bluepy <mac>`
+- [ ] `python ble_tools.py audit appairage --backend bluepy AC:EB:E6:DA:26:8A`
       → **refus enrichi** (recette `bluetoothctl`), pas de crash
 
 ## 4. Backend bluepy (optionnel, bas niveau)
@@ -70,7 +80,7 @@ Cible de référence : BLE CTF ESP32 — MAC `AC:EB:E6:DA:26:8A`, nom `BLECTF_26
 ## 6. Shell interactif & options
 
 - [ ] `python ble_tools.py shell AC:EB:E6:DA:26:8A` → `info`, `read 0x29`,
-      `audit`, `mtu`, `quit` sur une seule connexion
+      `audit gatt`, `mtu`, `quit` sur une seule connexion
 - [ ] `--spoof-mac` (si `btmgmt` présent) → MAC changée le temps de la commande
 - [ ] `--iface hci1` (si 2e adaptateur) → bonne interface utilisée
 

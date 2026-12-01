@@ -42,11 +42,11 @@ Priorités : **P1** cœur de l'audit · **P2** confort/profondeur · **P3** avan
 
 | Capacité | État | Cmd / piste |
 |---|---|---|
-| Lecture réelle par char + classement | ✅ | `audit` |
-| Mapping erreurs ATT (0x02/03/05/08/0c/0f) | ✅ | `audit` |
-| Sortie JSON | ✅ | `audit --json` |
-| **Audit au niveau descripteur** (pas que chars) | ⬜ P1 | étendre `audit` |
-| **Probe d'écriture** encadré (guard-rails handles) | 🟡 | `audit --probe-write` (déjà posé) → élargir/sécuriser |
+| Lecture réelle par char + classement | ✅ | `audit gatt` |
+| Mapping erreurs ATT (0x02/03/05/08/0c/0f) | ✅ | `audit gatt` |
+| Sortie JSON | ✅ | `audit gatt --json` |
+| **Audit au niveau descripteur** (pas que chars) | ⬜ P1 | étendre `audit gatt` |
+| **Probe d'écriture** encadré (guard-rails handles) | ✅ | `audit ecriture` (handles obligatoires, `--ecrire-tout` pour forcer) |
 | Distinguer **auth vs chiffrement vs autorisation** dans le verdict | 🟡 | affiner le libellé par code ATT |
 | **Diff/baseline** entre deux audits (régression, avant/après firmware) | ✅ | `report --diff baseline.json` (exit 2 si diff) |
 
@@ -55,7 +55,7 @@ Priorités : **P1** cœur de l'audit · **P2** confort/profondeur · **P3** avan
 | Capacité | État | Cmd / piste |
 |---|---|---|
 | Appairer / désappairer | ✅ | `pair` / `unpair` |
-| Diff des chars débloquées par le lien chiffré | ✅ | `audit --pair` |
+| Diff des chars débloquées par le lien chiffré | ✅ | `audit appairage` |
 | Refus propre + recette `bluetoothctl` si backend sans SMP | ✅ | bluepy → message enrichi |
 | **Méthode de pairing** (Just Works / Passkey / Numeric Comp / OOB) | ⬜ P1 | lire du feature exchange |
 | **LE Secure Connections vs Legacy**, taille de clé négociée | ⬜ P1 | SMP pairing features |
@@ -104,11 +104,11 @@ Priorités : **P1** cœur de l'audit · **P2** confort/profondeur · **P3** avan
 
 | Capacité | État | Cmd / piste |
 |---|---|---|
-| JSON sur `audit` | ✅ | `audit --json` |
+| JSON sur `audit` | ✅ | `audit gatt --json` |
 | **Rapport device consolidé** (advertising+GATT+audit) | ✅ | `report <mac>` (MD/JSON, lecture seule) |
 | Export Markdown lisible | ✅ | `report --format md` |
 | Export HTML | ⬜ P2 | `report --format html` |
-| Rapport incluant `audit --pair` | ⬜ P2 | `report --pair` |
+| Rapport incluant `audit appairage` | ⬜ P2 | `report --pair` |
 | Baseline + comparaison dans le temps | ✅ | `report --diff` ; `report --json` sert de baseline |
 
 ## J. Hors scope « client GATT » (🔧 matériel / outils tiers)
@@ -137,7 +137,7 @@ Priorités : **P1** cœur de l'audit · **P2** confort/profondeur · **P3** avan
    structures brutes (bleak les pré-parse) et le type d'adresse fin/RPA
    *(mieux côté Linux)*.
 4. **P1 — infos de pairing SMP** (méthode, LESC vs legacy, key size) dans
-   `audit --pair`. *(dépend de BlueZ ⇒ Linux)*
+   `audit appairage`. *(dépend de BlueZ ⇒ Linux)*
 5. **P2** : descripteurs audités (pas que listés), multi-`listen`, bornes de
    `brute`, `report --format html`, `report --pair`.
 
@@ -145,5 +145,5 @@ Priorités : **P1** cœur de l'audit · **P2** confort/profondeur · **P3** avan
 > le reste du #3 (AD structures brutes) dépend d'un accès bas niveau.
 
 > Garde-fou CTF : tout développement se teste sur handles **non-challenge**
-> (`0x29`, `0x2b`) ou en lecture seule (`recon`/`info`/`listen`/`audit`).
+> (`0x29`, `0x2b`) ou en lecture seule (`recon`/`info`/`listen`/`audit passif|actif|gatt`).
 > Ne jamais lire/divulguer la valeur d'un flag.

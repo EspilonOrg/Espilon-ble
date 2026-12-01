@@ -797,7 +797,7 @@ def _print_audit_table(rows, records, probe_write, final_note=True):
     print(f"\n{len(records)} caractéristique(s) : ⚠️ {opens} accessible(s) en clair, "
           f"🔒 {secs} protégée(s) par la sécurité du lien.")
     if final_note and not probe_write:
-        print("Lecture seule (sûr). Ajoutez --probe-write pour tester aussi l'écriture.")
+        print("Lecture seule (sûr). Utilisez « audit ecriture <mac> <handle> » pour tester l'écriture.")
     if final_note:
         print(_SMP_NOTE)
 
@@ -822,73 +822,117 @@ def _print_pair_diff(recs_before, recs_after):
     print("   (Toujours appairé — utilisez 'unpair' pour revenir à l'état initial.)")
 
 
-async def audit(client, handles=None, uuids=None, probe_write=False, probe_data=None,
-                show_values=False, as_json=False, probe_write_all=False,
-                do_pair=False, backend="bleak"):
-    """Tente de lire (et d'écrire, en option) chaque caractéristique et mappe la
-    réponse ATT en verdict : accessible en clair, protégé, ou simple permission.
-    Avec do_pair : audite, appaire, ré-audite, et compare ce qui s'est débloqué."""
-    scoped = bool(handles or uuids)
-    if probe_write and not scoped and not probe_write_all:
-        # écrire sans cible choisie = écrire sur TOUTES les caractéristiques
-        print("[REFUS] --probe-write sans handle écrirait sur TOUTES les caractéristiques : "
-              "sur une cible inconnue, une écriture peut déclencher une action, un reset ou "
-              "un passage en DFU. Indiquez les handles à tester "
-              "(ex. audit <mac> 0x2b --probe-write), ou --probe-write-all pour forcer.")
-        return
-    if do_pair and backend == "bluepy":
-        print("[INFO] audit --pair n'est pas disponible avec --backend bluepy : bluepy n'a pas "
-              "d'API d'appairage (SMP est géré par bluetoothd, pas exposé par bluepy).")
-        print("        Sous Linux, deux options :")
-        print("          • rester sur bleak (défaut) : il gère l'appairage nativement —")
-        print("            retirez simplement '--backend bluepy'.")
-        print("          • faire l'appairage à la main avec bluetoothctl, puis ré-auditer :")
-        print("              audit <mac>                    (avant : accès en clair)")
-        print("              bluetoothctl pair <mac>        (appairage ; agent requis si Passkey)")
-        print("              audit <mac>                    (après : ce que le lien chiffré ouvre)")
-        print("              bluetoothctl remove <mac>      (revenir à l'état non appairé)")
-        print("        BlueZ garde le bonding au niveau du démon : la prochaine connexion bluepy "
-              "profite du lien chiffré. (bluetoothctl est interactif hors Just Works.)")
-        return
+# ----- audit par niveaux d'engagement (échelle d'escalade) -----
+# Du moins intrusif (rien émis) au plus intrusif (modifie l'appareil).
+AUDIT_LEVELS = ["passif", "actif", "gatt", "appairage", "ecriture"]
+_AUDIT_TOUT = ["passif", "actif", "gatt", "appairage"]  # 'tout' = observation, sans écriture
+_AUDIT_CONN = {"gatt", "appairage", "ecriture"}          # niveaux exigeant une connexion
+_AUDIT_SCAN = {"passif", "actif"}                         # niveaux sans connexion
 
-    chars = _resolve_audit_chars(client, handles, uuids, as_json)
+_AUDIT_BANNERS = {
+    "passif": "🟢 PASSIF — écoute advertising (aucun paquet émis)",
+    "actif": "🟡 ACTIF — scan actif (SCAN_REQ émis, pas de connexion)",
+    "gatt": "⚡ GATT — connexion + lecture des caractéristiques (visible de l'appareil)",
+    "appairage": "🔐 APPAIRAGE — appairage SMP puis ré-audit (ce que le lien chiffré débloque)",
+    "ecriture": "✍️  ÉCRITURE — probe d'écriture encadré (modifie l'appareil)",
+}
+
+
+def parse_audit_levels(spec):
+    """'gatt' | 'passif,gatt' | 'tout' → liste ordonnée canoniquement, [] d'inconnus.
+    'tout' s'étend à passif,actif,gatt,appairage (l'écriture reste explicite)."""
+    raw = [s.strip().lower() for s in spec.split(",") if s.strip()]
+    expanded = []
+    for s in raw:
+        expanded.extend(_AUDIT_TOUT if s == "tout" else [s])
+    bad = [s for s in expanded if s not in AUDIT_LEVELS]
+    if bad:
+        return None, bad
+    return [lvl for lvl in AUDIT_LEVELS if lvl in expanded], []
+
+
+def _audit_banner(level, as_json=False):
+    print(f"\n═══ {_AUDIT_BANNERS[level]} ═══", file=sys.stderr if as_json else sys.stdout)
+
+
+def _print_bluepy_pair_help():
+    print("[INFO] Le niveau 'appairage' n'est pas disponible avec --backend bluepy : bluepy n'a "
+          "pas d'API d'appairage (SMP est géré par bluetoothd, pas exposé par bluepy).")
+    print("        Sous Linux, deux options :")
+    print("          • rester sur bleak (défaut) : il gère l'appairage nativement —")
+    print("            retirez simplement '--backend bluepy'.")
+    print("          • faire l'appairage à la main avec bluetoothctl, puis ré-auditer :")
+    print("              audit gatt <mac>               (avant : accès en clair)")
+    print("              bluetoothctl pair <mac>        (appairage ; agent requis si Passkey)")
+    print("              audit gatt <mac>               (après : ce que le lien chiffré ouvre)")
+    print("              bluetoothctl remove <mac>      (revenir à l'état non appairé)")
+    print("        BlueZ garde le bonding au niveau du démon : la prochaine connexion bluepy "
+          "profite du lien chiffré. (bluetoothctl est interactif hors Just Works.)")
+
+
+async def _audit_connected(client, args, levels):
+    """Exécute les niveaux qui exigent une connexion (gatt / appairage / ecriture),
+    dans l'ordre, sur la même connexion. Chaque niveau est indépendant : 'gatt' ne
+    fait que lire, 'appairage' appaire puis compare, 'ecriture' sonde l'écriture."""
+    as_json = args.json
+    chars = _resolve_audit_chars(client, args.handles, args.uuid, as_json)
     if not chars:
-        print("Aucune caractéristique à auditer.")
+        print("Aucune caractéristique à auditer.", file=sys.stderr if as_json else sys.stdout)
         return
+    write_payload = args.probe_data.encode("utf-8") if getattr(args, "probe_data", None) else None
+    results = {}
 
-    write_payload = probe_data.encode("utf-8") if probe_data is not None else None
-
-    if not do_pair:
-        rows, records = await _audit_pass(client, chars, probe_write, write_payload, show_values)
+    if "gatt" in levels:
+        _audit_banner("gatt", as_json)
+        rows, records = await _audit_pass(client, chars, False, None, args.values)
         if as_json:
-            print(json.dumps(records, indent=2, ensure_ascii=False))
+            results["gatt"] = records
         else:
-            _print_audit_table(rows, records, probe_write)
-        return
+            _print_audit_table(rows, records, False)
 
-    # --pair : audit avant → appairage → audit après → comparaison
-    if not as_json:
-        print("═══ Audit AVANT appairage ═══")
-    rows_b, recs_b = await _audit_pass(client, chars, probe_write, write_payload, show_values)
-    if not as_json:
-        _print_audit_table(rows_b, recs_b, probe_write, final_note=False)
-        print("\n═══ Appairage ═══")
-    await pair(client, backend=backend, suggest_reaudit=False)
-    if not client.is_connected:
-        print("[INFO] Connexion perdue pendant l'appairage : ré-audit impossible.")
-        return
-    if not as_json:
-        print("\n═══ Audit APRÈS appairage ═══")
-    rows_a, recs_a = await _audit_pass(client, chars, probe_write, write_payload, show_values)
+    if "appairage" in levels:
+        _audit_banner("appairage", as_json)
+        if args.backend == "bluepy":
+            _print_bluepy_pair_help()
+        else:
+            if not as_json:
+                print("── audit avant appairage ──")
+            rows_b, recs_b = await _audit_pass(client, chars, False, None, args.values)
+            if not as_json:
+                _print_audit_table(rows_b, recs_b, False, final_note=False)
+                print("\n── appairage ──")
+            await pair(client, backend=args.backend, suggest_reaudit=False)
+            if not client.is_connected:
+                print("[INFO] Connexion perdue pendant l'appairage : ré-audit impossible.")
+            else:
+                if not as_json:
+                    print("\n── audit après appairage ──")
+                rows_a, recs_a = await _audit_pass(client, chars, False, None, args.values)
+                if as_json:
+                    opened = [r["handle"] for r in _pair_opened(recs_b, recs_a)]
+                    results["appairage"] = {"avant": recs_b, "apres": recs_a, "debloquees": opened}
+                else:
+                    _print_audit_table(rows_a, recs_a, False, final_note=False)
+                    _print_pair_diff(recs_b, recs_a)
+                    print(_SMP_NOTE)
+
+    if "ecriture" in levels:
+        _audit_banner("ecriture", as_json)
+        scoped = bool(args.handles or args.uuid)
+        if not scoped and not getattr(args, "ecrire_tout", False):
+            print("[REFUS] 'audit ecriture' sans handle écrirait sur TOUTES les caractéristiques : "
+                  "sur une cible inconnue, une écriture peut déclencher une action, un reset ou un "
+                  "passage en DFU. Indiquez les handles (ex. audit ecriture <mac> 0x2b), "
+                  "ou --ecrire-tout pour forcer.", file=sys.stderr if as_json else sys.stdout)
+        else:
+            rows, records = await _audit_pass(client, chars, True, write_payload, args.values)
+            if as_json:
+                results["ecriture"] = records
+            else:
+                _print_audit_table(rows, records, True)
 
     if as_json:
-        opened = [r["handle"] for r in _pair_opened(recs_b, recs_a)]
-        print(json.dumps({"avant": recs_b, "apres": recs_a, "debloquees": opened},
-                         indent=2, ensure_ascii=False))
-        return
-    _print_audit_table(rows_a, recs_a, probe_write, final_note=False)
-    _print_pair_diff(recs_b, recs_a)
-    print(_SMP_NOTE)
+        print(json.dumps(results, indent=2, ensure_ascii=False))
 
 
 def _json_probe(res, show_values):
@@ -912,7 +956,7 @@ async def pair(client, backend="bleak", suggest_reaudit=True):
     """Lance l'appairage SMP. La négociation (Just Works / Passkey / LE Secure
     Connections) est gérée par l'appareil et le système ; on rapporte le résultat.
     Une fois appairé, le lien est chiffré : relancer 'audit' montre ce qui devient
-    accessible. suggest_reaudit=False quand l'appelant ré-audite déjà (audit --pair)."""
+    accessible. suggest_reaudit=False quand l'appelant ré-audite déjà (audit appairage)."""
     if backend == "bluepy":
         print("[INFO] L'appairage n'est pas géré par le backend bluepy. Utilisez le "
               "backend bleak (défaut), ou 'bluetoothctl pair <mac>' sous Linux.")
@@ -1268,11 +1312,21 @@ async def run_command(client, args, handle, uuid):
                     match=args.match, no_response=args.no_response, delay=args.delay,
                     stop=args.stop, quiet=args.quiet)
     elif args.command == "audit":
-        await audit(client, handles=args.handles, uuids=args.uuid,
-                    probe_write=args.probe_write or args.probe_write_all,
-                    probe_write_all=args.probe_write_all, probe_data=args.probe_data,
-                    show_values=args.values, as_json=args.json,
-                    do_pair=args.pair, backend=getattr(args, "backend", "bleak"))
+        levels = getattr(args, "_conn_levels", None)
+        if levels is None:  # mode shell : on parse ici (passif/actif indisponibles, déjà connecté)
+            parsed, bad = parse_audit_levels(args.niveaux)
+            if bad:
+                print(f"[ERREUR] Niveau(x) inconnu(s) : {', '.join(bad)}. "
+                      f"Dispo : {', '.join(AUDIT_LEVELS)}, tout.")
+                return
+            skipped = [l for l in parsed if l in _AUDIT_SCAN]
+            if skipped:
+                print(f"[INFO] Niveau(x) {', '.join(skipped)} ignoré(s) : déjà connecté en shell "
+                      "(utilise 'recon' hors shell pour l'advertising).")
+            levels = [l for l in parsed if l in _AUDIT_CONN]
+            if not levels:
+                return
+        await _audit_connected(client, args, levels)
     elif args.command == "pair":
         await pair(client, backend=args.backend)
     elif args.command == "unpair":
@@ -1313,7 +1367,8 @@ Commandes (même syntaxe que l'outil, sans l'adresse MAC) :
   write <handle> -d DATA [--hex-data] [--no-response] [--listen] [-t SECONDES]
   listen <handle> [-t SECONDES]
   brute <handle> [-r A-B] [-b N] [-w FICHIER] [--check H] [--match REGEX] [--stop] [-q]
-  audit [handles...] [--probe-write] [--probe-write-all] [--probe-data D] [--pair] [--values] [--json]
+  audit <niveaux> [handles...] [--probe-data D] [--ecrire-tout] [--values] [--json]
+        niveaux : gatt · appairage · ecriture · tout (passif/actif = hors shell, cf. 'recon')
   pair                appairer (chiffrer le lien), puis relancer 'audit' pour comparer
   unpair              supprimer l'appairage
   mtu                 MTU négociée
@@ -1338,7 +1393,9 @@ def build_shell_parser():
     brute_p = sub.add_parser("brute", prog="brute")
     add_target(brute_p)
     add_brute_args(brute_p)
-    add_audit_args(sub.add_parser("audit", prog="audit"))
+    audit_sp = sub.add_parser("audit", prog="audit")
+    add_audit_levels(audit_sp)
+    add_audit_args(audit_sp)
     sub.add_parser("pair", prog="pair")
     sub.add_parser("unpair", prog="unpair")
     return parser
@@ -1446,19 +1503,25 @@ def add_brute_args(p):
     p.add_argument("--delay", type=float, default=0.0, help="Pause en s entre écriture et relecture (défaut : 0)")
 
 
+def add_audit_levels(p):
+    p.add_argument("niveaux",
+                   help="Niveau(x) d'audit — du moins au plus intrusif : "
+                        + " · ".join(AUDIT_LEVELS) + " · tout. "
+                        "Liste séparée par des virgules (ex. passif,gatt). "
+                        "'tout' = passif,actif,gatt,appairage (l'écriture reste explicite).")
+
+
 def add_audit_args(p):
     p.add_argument("handles", nargs="*", type=parse_handle,
-                   help="Handles à auditer (défaut : toutes les caractéristiques)")
-    p.add_argument("--uuid", action="append", help="UUID à auditer (répétable)")
-    p.add_argument("--probe-write", action="store_true",
-                   help="Tester aussi l'écriture (réécrit la valeur lue ; exige des handles explicites)")
-    p.add_argument("--probe-write-all", action="store_true",
-                   help="Forcer le test d'écriture sur TOUTES les caractéristiques (dangereux)")
-    p.add_argument("--probe-data", help="Donnée à écrire pour le test d'écriture (utf-8)")
-    p.add_argument("--pair", action="store_true",
-                   help="Enchaîner audit → appairage → ré-audit et comparer ce qui se débloque (bleak only)")
-    p.add_argument("--values", action="store_true", help="Afficher les valeurs lues (sinon, seulement l'accès)")
-    p.add_argument("--json", action="store_true", help="Sortie JSON (pour un rapport)")
+                   help="Handles ciblés (niveau 'ecriture' : obligatoires ; sinon : toutes les caractéristiques)")
+    p.add_argument("--uuid", action="append", help="UUID à cibler (répétable)")
+    p.add_argument("--probe-data", help="Donnée à écrire au niveau 'ecriture' (utf-8 ; défaut : relit puis réécrit la valeur)")
+    p.add_argument("--ecrire-tout", dest="ecrire_tout", action="store_true",
+                   help="Autoriser le niveau 'ecriture' sur TOUTES les caractéristiques (dangereux)")
+    p.add_argument("-t", "--timeout", type=float, default=8,
+                   help="Durée du scan pour les niveaux passif/actif (défaut : 8 s)")
+    p.add_argument("--values", action="store_true", help="Afficher les valeurs lues (⚠️ peut révéler des flags CTF)")
+    p.add_argument("--json", action="store_true", help="Sortie JSON (niveaux gatt/appairage/ecriture)")
 
 
 def _pkg_version(name):
@@ -1627,8 +1690,9 @@ def build_parser():
     add_target(brute_p)
     add_brute_args(brute_p)
 
-    audit_p = sub.add_parser("audit", help="Auditer l'accès réel aux caractéristiques (codes ATT, clair vs protégé)")
-    audit_p.add_argument("mac")
+    audit_p = sub.add_parser("audit", help="Auditer un appareil par niveaux d'engagement (passif → écriture)")
+    add_audit_levels(audit_p)
+    audit_p.add_argument("mac", nargs="?", default=None)
     add_audit_args(audit_p)
 
     pair_p = sub.add_parser("pair", help="Appairer (SMP) : chiffrer le lien pour atteindre les caractéristiques protégées")
@@ -1671,6 +1735,32 @@ async def main(args):
         await scan_ble(args.mac, args.timeout, args.hide_unknown, args.full, adapter_kw,
                        backend=args.backend, iface=args.iface, passive=not args.active)
         return
+
+    # audit : échelle de niveaux. Les niveaux passif/actif n'ouvrent aucune connexion
+    # (scan advertising) ; on ne se connecte que si gatt/appairage/ecriture est demandé.
+    if args.command == "audit":
+        if args.mac is None:
+            if ":" in args.niveaux:  # vieille syntaxe « audit <mac> » : la MAC a atterri dans niveaux
+                print(f"[ERREUR] Il faut un NIVEAU avant la MAC : ex. « audit gatt {args.niveaux} ». "
+                      f"Niveaux : {', '.join(AUDIT_LEVELS)}, tout.")
+            else:
+                print("[ERREUR] Adresse MAC manquante : « audit <niveaux> <mac> ».")
+            sys.exit(1)
+        levels, bad = parse_audit_levels(args.niveaux)
+        if bad:
+            hint = ("  (il faut désormais un niveau AVANT la MAC : ex. « audit gatt <mac> »)"
+                    if any(":" in b for b in bad) else "")
+            print(f"[ERREUR] Niveau(x) inconnu(s) : {', '.join(bad)}. "
+                  f"Dispo : {', '.join(AUDIT_LEVELS)}, tout.{hint}")
+            sys.exit(1)
+        for lvl in (l for l in levels if l in _AUDIT_SCAN):
+            _audit_banner(lvl, args.json)
+            await scan_ble(args.mac, args.timeout, False, False, adapter_kw,
+                           backend=args.backend, iface=args.iface, passive=(lvl == "passif"))
+        conn_levels = [l for l in levels if l in _AUDIT_CONN]
+        if not conn_levels:
+            return
+        args._conn_levels = conn_levels
 
     # report : pré-scan advertising (avant connexion) pour la section "Appareil"
     report_adv = None
