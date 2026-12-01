@@ -18,7 +18,8 @@ Priorités : **P1** cœur de l'audit · **P2** confort/profondeur · **P3** avan
 
 | Capacité | État | Cmd / piste |
 |---|---|---|
-| Scan passif (nom, MAC, RSSI) | ✅ | `recon` |
+| Scan passif (nom, MAC, RSSI) — défaut | ✅ | `recon` (passif) |
+| Scan actif (SCAN_REQ → SCAN_RSP) au choix | ✅ | `recon --active` |
 | Détail des annonces d'un appareil | 🟡 | `recon <mac>` |
 | Décodage **complet des AD structures** (flags, UUIDs 16/32/128, service data, appearance, tx power) | ⬜ P1 | parser AD structuré |
 | **Type d'adresse** (public / random static / RPA / non-resolvable) | ⬜ P1 | lire depuis l'advertising |

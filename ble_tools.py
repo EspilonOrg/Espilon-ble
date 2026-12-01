@@ -235,9 +235,15 @@ def _adv_details(adv):
     return flags, addr_type, connectable
 
 
-async def scan_bleak(timeout, adapter_kw=None):
-    """Scan avec bleak -> liste de dicts (même format que bluepy_backend.parse_scan_entry)."""
-    found = await BleakScanner.discover(timeout=timeout, return_adv=True, **(adapter_kw or {}))
+async def scan_bleak(timeout, adapter_kw=None, passive=False):
+    """Scan avec bleak -> liste de dicts (même format que bluepy_backend.parse_scan_entry).
+
+    passive=True : écoute pure (aucun SCAN_REQ émis). passive=False : scan actif
+    (SCAN_REQ -> SCAN_RSP, récupère souvent le nom complet / données de scan response).
+    """
+    mode = "passive" if passive else "active"
+    found = await BleakScanner.discover(timeout=timeout, return_adv=True,
+                                        scanning_mode=mode, **(adapter_kw or {}))
     entries = []
     for dev, adv in found.values():
         flags, addr_type, connectable = _adv_details(adv)
@@ -257,12 +263,23 @@ async def scan_bleak(timeout, adapter_kw=None):
 
 
 async def scan_ble(mac, timeout, hide_unknown=False, full=False, adapter_kw=None, backend="bleak",
-                   iface="0"):
-    print(f"Scan BLE ({backend})... (durée : {timeout}s)")
+                   iface="0", passive=True):
+    mode = "passif" if passive else "actif"
+    print(f"Scan BLE {mode} ({backend})... (durée : {timeout}s)")
     if backend == "bluepy":
+        # bluepy scanne toujours en actif ; l'option passive ne s'applique qu'à bleak.
+        if passive:
+            print("[INFO] --backend bluepy ignore le mode passif (scan actif).")
         found = await load_bluepy().scan(timeout, iface)
     else:
-        found = await scan_bleak(timeout, adapter_kw)
+        try:
+            found = await scan_bleak(timeout, adapter_kw, passive=passive)
+        except BLE_ERRORS as e:
+            if passive:
+                print(f"[INFO] Scan passif refusé ({e}). Sous Linux/BlueZ le mode passif "
+                      "exige des 'or_patterns' ; réessaie avec --active.")
+                return
+            raise
     if not found:
         print("Aucun périphérique trouvé.")
         return
@@ -1542,6 +1559,9 @@ def build_parser():
     scan_p.add_argument("-t", "--timeout", type=float, default=10)
     scan_p.add_argument("-u", "--hide-unknown", action="store_true")
     scan_p.add_argument("--full", action="store_true", help="Afficher toutes les colonnes")
+    scan_p.add_argument("--active", action="store_true",
+                        help="Scan actif (émet des SCAN_REQ) ; par défaut le scan est passif (écoute pure). "
+                             "Utile si le nom complet n'arrive que dans le SCAN_RSP. bleak seulement.")
 
     info_p = sub.add_parser("info", help="Afficher les services et caractéristiques")
     info_p.add_argument("mac")
@@ -1585,6 +1605,8 @@ def build_parser():
     report_p.add_argument("-t", "--timeout", type=float, default=8, help="Durée du pré-scan advertising en s (défaut : 8 ; 0 avec --no-scan)")
     report_p.add_argument("--no-scan", action="store_true", help="Sauter le pré-scan advertising (plus rapide, pas de section advertising)")
     report_p.add_argument("--values", action="store_true", help="Inclure les valeurs lues (⚠️ peut révéler des flags CTF)")
+    report_p.add_argument("--active", action="store_true",
+                          help="Pré-scan advertising actif (SCAN_REQ) ; par défaut passif. bleak seulement.")
     report_p.add_argument("--diff", metavar="BASELINE.json", help="Comparer à un rapport JSON antérieur (report --json) et afficher les changements (code de sortie 2 si différences)")
 
     shell_p = sub.add_parser("shell", help="Session interactive : une seule connexion pour plusieurs commandes")
@@ -1607,18 +1629,19 @@ async def main(args):
 
     if args.command == "recon":
         await scan_ble(args.mac, args.timeout, args.hide_unknown, args.full, adapter_kw,
-                       backend=args.backend, iface=args.iface)
+                       backend=args.backend, iface=args.iface, passive=not args.active)
         return
 
     # report : pré-scan advertising (avant connexion) pour la section "Appareil"
     report_adv = None
     if args.command == "report" and not args.no_scan:
-        print(f"Pré-scan advertising ({args.timeout}s)...")
+        mode = "actif" if args.active else "passif"
+        print(f"Pré-scan advertising {mode} ({args.timeout}s)...")
         try:
             if args.backend == "bluepy":
                 found = await load_bluepy().scan(args.timeout, args.iface)
             else:
-                found = await scan_bleak(args.timeout, adapter_kw)
+                found = await scan_bleak(args.timeout, adapter_kw, passive=not args.active)
             report_adv = next((e for e in found if e["address"] == args.mac.upper()), None)
             if report_adv is None:
                 print(f"[INFO] {args.mac} absent du pré-scan : section advertising vide "

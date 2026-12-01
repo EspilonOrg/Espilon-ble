@@ -204,6 +204,15 @@ python ble_tools.py recon -t 5 -u --full
 | `-t`, `--timeout` | Durée du scan en secondes (défaut : 10). |
 | `-u`, `--hide-unknown` | Masquer les appareils sans nom. |
 | `--full` | Ajouter les colonnes Type d'adresse (public / random) et Connectable. |
+| `--active` | Scan **actif** (émet des `SCAN_REQ`) au lieu du passif par défaut. |
+
+Par défaut, `recon` fait un **scan passif** : il se contente d'écouter les
+annonces, sans rien émettre. `--active` envoie des `SCAN_REQ` pour solliciter
+un `SCAN_RSP` — utile quand le **nom complet** ou des données en plus n'arrivent
+que dans la réponse de scan. En contrepartie, le scan actif **émet** des paquets
+que la cible reçoit (moins discret). *(bleak uniquement ; `--backend bluepy`
+scanne toujours en actif. Sous Linux/BlueZ, le mode passif peut exiger des
+`or_patterns` — si bleak refuse, repasse en `--active`.)*
 
 Avec une adresse : détaille les paquets d'annonce (advertising) de cet appareil.
 
