@@ -40,8 +40,11 @@ Cible de référence : BLE CTF ESP32 — MAC `AC:EB:E6:DA:26:8A`, nom `BLECTF_26
 - [ ] `python ble_tools.py recon AC:EB:E6:DA:26:8A` → détail des annonces
 - [x] `python ble_tools.py info AC:EB:E6:DA:26:8A` → table GATT (services, chars, props)
       *(validé matériel 2026-12-01 ; corrige un crash `tabulate` sous tabulate 0.9.0)*
-- [ ] `python ble_tools.py read AC:EB:E6:DA:26:8A 0x29` → lit le score
-- [ ] `python ble_tools.py listen AC:EB:E6:DA:26:8A <handle notif>` → notifications reçues
+- [x] `python ble_tools.py read AC:EB:E6:DA:26:8A 0x29` → lit le score
+      *(validé via `shell` 2026-12-01 → `Score:15/20`)*
+- [x] `python ble_tools.py listen AC:EB:E6:DA:26:8A 0x3f -t 8` → souscription OK,
+      écoute puis sortie propre *(validé 2026-12-01 ; pas de notif spontanée sur
+      cette épreuve, le mécanisme d'écoute fonctionne sans crash)*
 - [ ] `python ble_tools.py write AC:EB:E6:DA:26:8A 0x2b -d "test"` → écriture acceptée
       (handle submit, pas un flag)
 
@@ -51,12 +54,14 @@ Cible de référence : BLE CTF ESP32 — MAC `AC:EB:E6:DA:26:8A`, nom `BLECTF_26
       advertising, **aucune connexion** ouverte
 - [ ] `python ble_tools.py audit actif AC:EB:E6:DA:26:8A` → bannière 🟡, scan
       actif (`SCAN_REQ`), toujours pas de connexion
-- [ ] `python ble_tools.py audit gatt AC:EB:E6:DA:26:8A` → chaque char classée
+- [x] `python ble_tools.py audit gatt AC:EB:E6:DA:26:8A` → chaque char classée
       (clair / protégé, mapping erreurs ATT : 0x05, 0x08, 0x0c, 0x0f)
+      *(validé matériel 2026-12-01 : 24 en clair / 0 protégée, lecture seule)*
 - [ ] `python ble_tools.py audit passif,gatt AC:EB:E6:DA:26:8A` → les deux phases
-      (scan puis table GATT) à la suite
-- [ ] `python ble_tools.py audit gatt AC:EB:E6:DA:26:8A --json` → JSON par niveau
+      (scan puis table GATT) à la suite *(nécessite le mode passif = BlueZ experimental)*
+- [x] `python ble_tools.py audit gatt AC:EB:E6:DA:26:8A --json` → JSON par niveau
       bien formé ; bannières/`[INFO]` sur **stderr** (stdout = JSON pur)
+      *(validé matériel 2026-12-01 : stdout = JSON valide (clé `gatt`), bannières stderr)*
 - [ ] `python ble_tools.py audit ecriture AC:EB:E6:DA:26:8A` → **[REFUS]** (pas de
       handle) ; puis `audit ecriture AC:EB:E6:DA:26:8A 0x2b --probe-data test`
       → probe d'écriture sur le handle submit (pas un flag)
@@ -92,8 +97,11 @@ Cible de référence : BLE CTF ESP32 — MAC `AC:EB:E6:DA:26:8A`, nom `BLECTF_26
 
 ## 6. Shell interactif & options
 
-- [ ] `python ble_tools.py shell AC:EB:E6:DA:26:8A` → `info`, `read 0x29`,
+- [x] `python ble_tools.py shell AC:EB:E6:DA:26:8A` → `info`, `read 0x29`,
       `audit gatt`, `mtu`, `quit` sur une seule connexion
+      *(validé matériel 2026-12-01 : connexion unique, `info` + `read 0x29`
+      (Score:15/20) + `quit` OK. ⚠️ `UserWarning` bleak « default MTU value »
+      s'affiche — cosmétique, à nettoyer, cf. NEXT-SESSION)*
 - [ ] `--spoof-mac` (si `btmgmt` présent) → MAC changée le temps de la commande
 - [ ] `--iface hci1` (si 2e adaptateur) → bonne interface utilisée
 

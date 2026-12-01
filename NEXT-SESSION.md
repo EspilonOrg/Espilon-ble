@@ -56,6 +56,9 @@ Vue d'ensemble détaillée (toutes les dimensions, priorités) :
       static / RPA / non-resolvable). Le Company ID est déjà résolu (`2fc62b2`).
 
 **P2 (confort/profondeur) :**
+- [ ] **Polish** : masquer le `UserWarning` bleak « Using default MTU value »
+      (BlueZ) qui pollue la sortie de `shell`/`info` — appeler `_acquire_mtu()`
+      ou poser `_mtu_size`, ou filtrer via `warnings`. Cosmétique (pas un bug).
 - [ ] `report --format html` (aujourd'hui MD/JSON).
 - [ ] `report --pair` : inclure un `audit appairage` dans le rapport consolidé.
 - [ ] `listen` multi-caractéristiques en une session.
