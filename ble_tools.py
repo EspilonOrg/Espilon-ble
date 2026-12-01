@@ -1110,6 +1110,127 @@ def add_audit_args(p):
     p.add_argument("--json", action="store_true", help="Sortie JSON (pour un rapport)")
 
 
+def _pkg_version(name):
+    """Version d'un paquet installé, ou '?' si introuvable."""
+    try:
+        from importlib.metadata import version, PackageNotFoundError
+        try:
+            return version(name)
+        except PackageNotFoundError:
+            return "?"
+    except Exception:
+        return "?"
+
+
+def _doctor_run(cmd):
+    """Exécute une commande courte, renvoie (ok, sortie). Ne lève jamais."""
+    try:
+        out = subprocess.run(cmd, capture_output=True, text=True, timeout=5)
+        return out.returncode == 0, (out.stdout + out.stderr).strip()
+    except (OSError, subprocess.SubprocessError):
+        return False, ""
+
+
+def doctor(args):
+    """Diagnostique l'environnement d'exécution (Python, backends, BlueZ,
+    service, adaptateur, permissions) et dit quoi corriger. Ne se connecte à
+    rien. Renvoie un code de sortie (0 = prêt, 1 = prérequis bloquant)."""
+    problems, advices = [], []
+
+    def line(mark, msg):
+        print(f"  {mark} {msg}")
+
+    print("== Diagnostic ble_tools ==")
+
+    pv = "%d.%d.%d" % sys.version_info[:3]
+    if sys.version_info >= (3, 10):
+        line("✓", f"Python {pv}")
+    else:
+        line("✗", f"Python {pv} — 3.10+ requis")
+        problems.append("Python 3.10+")
+    line("•", f"Plateforme : {sys.platform}")
+    line("✓", f"tabulate {getattr(tabulate_module, '__version__', '?')}")
+
+    if HAVE_BLEAK:
+        line("✓", f"bleak {_pkg_version('bleak')} (backend par défaut)")
+    else:
+        line("✗", "bleak absent — pip install bleak")
+        problems.append("bleak")
+
+    want_bluepy = getattr(args, "backend", "bleak") == "bluepy"
+    if IS_LINUX:
+        try:
+            import bluepy  # noqa: F401
+            line("✓", "bluepy présent (--backend bluepy)")
+        except Exception:
+            if want_bluepy:
+                line("✗", "bluepy demandé mais absent — ./install.sh --with-bluepy")
+                problems.append("bluepy")
+            else:
+                line("•", "bluepy absent (optionnel) — ./install.sh --with-bluepy")
+
+        okc, out = _doctor_run(["bluetoothctl", "--version"])
+        if okc:
+            line("✓", f"BlueZ : {out.splitlines()[0] if out else '?'}")
+        else:
+            line("✗", "bluetoothctl introuvable — paquet 'bluez'")
+            problems.append("BlueZ")
+
+        if shutil.which("systemctl"):
+            okc, out = _doctor_run(["systemctl", "is-active", "bluetooth"])
+            if okc and out.strip() == "active":
+                line("✓", "Service bluetooth actif")
+            else:
+                line("!", "Service bluetooth non actif — sudo systemctl enable --now bluetooth")
+                advices.append("démarrer le service bluetooth")
+
+        okc, out = _doctor_run(["bluetoothctl", "list"])
+        if okc and "Controller" in out:
+            line("✓", "Contrôleur Bluetooth détecté")
+        elif _doctor_run(["hciconfig"])[0]:
+            line("✓", "Interface HCI détectée (hciconfig)")
+        else:
+            line("!", "Aucun contrôleur détecté — adaptateur branché/allumé ?")
+            advices.append("vérifier l'adaptateur")
+
+        okc, out = _doctor_run(["rfkill", "list", "bluetooth"])
+        if okc and "blocked: yes" in out.lower():
+            line("!", "Bluetooth bloqué (rfkill) — sudo rfkill unblock bluetooth")
+            advices.append("rfkill unblock bluetooth")
+
+        okc, out = _doctor_run(["id", "-nG"])
+        if okc and "bluetooth" in out.split():
+            line("✓", "Membre du groupe 'bluetooth'")
+        else:
+            line("•", "Pas dans le groupe 'bluetooth' (parfois requis) — "
+                      "sudo usermod -aG bluetooth $USER")
+
+        if shutil.which("btmgmt"):
+            line("✓", "btmgmt présent (--spoof-mac possible)")
+        else:
+            line("•", "btmgmt absent (--spoof-mac indisponible) — paquet 'bluez'")
+        line("•", "Avec bleak, scan/connexion/appairage ne nécessitent pas root.")
+    elif IS_WINDOWS:
+        line("•", "Windows : adaptateur Bluetooth 4.0+ activé requis (bleak via WinRT).")
+    else:
+        line("•", "macOS/autre : bleak via CoreBluetooth ; autoriser le Bluetooth pour le terminal.")
+
+    if want_bluepy and not IS_LINUX:
+        line("✗", "--backend bluepy demandé mais indisponible hors Linux.")
+        problems.append("bluepy hors Linux")
+
+    print()
+    if problems:
+        print(f"  ✗ {len(problems)} prérequis bloquant(s) : " + ", ".join(problems))
+        print("    Corrige-les (sous Linux : ./install.sh) puis relance.")
+        return 1
+    if advices:
+        print(f"  ! Prêt, avec {len(advices)} point(s) à surveiller : " + ", ".join(advices))
+    else:
+        print("  ✓ Environnement prêt.")
+    return 0
+
+
 def build_parser():
     parser = argparse.ArgumentParser(description="Outils BLE (bleak par défaut, bluepy en option sous Linux)")
     parser.add_argument("--backend", choices=BACKENDS, default="bleak",
@@ -1164,6 +1285,8 @@ def build_parser():
 
     shell_p = sub.add_parser("shell", help="Session interactive : une seule connexion pour plusieurs commandes")
     shell_p.add_argument("mac")
+
+    sub.add_parser("doctor", help="Diagnostiquer l'environnement (Python, backends, BlueZ, adaptateur) — ne se connecte à rien")
     return parser
 
 
@@ -1215,9 +1338,13 @@ async def main(args):
         else:
             await run_command(client, args, handle, uuid)
 
-if __name__ == "__main__":
+def cli():
     sys.stdout.reconfigure(errors="replace")
     args = build_parser().parse_args()
+
+    if args.command == "doctor":
+        sys.exit(doctor(args))
+
     args.iface = normalize_iface(args.iface)
 
     if args.backend == "bluepy" and not IS_LINUX:
@@ -1254,3 +1381,7 @@ if __name__ == "__main__":
         if real_mac:
             set_mac(args.iface, real_mac)
             print(f"→ MAC restaurée : {real_mac}")
+
+
+if __name__ == "__main__":
+    cli()

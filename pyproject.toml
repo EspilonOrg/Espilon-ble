@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ble-tools"
+version = "0.1.0"
+description = "Outils de pentest BLE en ligne de commande : recon, info, read/write, listen, brute, audit, pair. Backend bleak (défaut), bluepy en option sous Linux."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "bleak",
+    "tabulate",
+]
+
+[project.optional-dependencies]
+# Backend bas niveau Linux (compilation C requise : libglib2.0-dev).
+bluepy = ["bluepy"]
+
+[project.scripts]
+ble-tools = "ble_tools:cli"
+
+[tool.setuptools]
+# Projet en modules plats (pas de package) : on liste les fichiers à installer.
+py-modules = ["ble_tools", "bluepy_backend"]

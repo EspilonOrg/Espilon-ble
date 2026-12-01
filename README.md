@@ -29,6 +29,7 @@ périphérique BLE.
   - [audit : accès réel et protections](#audit--accès-réel-et-protections)
   - [pair / unpair : appairage](#pair--unpair--appairage)
   - [shell : session interactive](#shell--session-interactive)
+  - [doctor : diagnostiquer l'environnement](#doctor--diagnostiquer-lenvironnement)
 - [Handles : bleak vs gatttool](#handles--bleak-vs-gatttool)
 - [Désigner une cible](#désigner-une-cible)
 - [Format des valeurs](#format-des-valeurs)
@@ -64,6 +65,19 @@ Puis :
 
 Avec le backend **bleak** (défaut), le scan, la connexion et l'appairage
 marchent **sans root**.
+
+En cas de doute, `ble_tools.py doctor` vérifie l'environnement (Python,
+backends, BlueZ, service, adaptateur) sans se connecter à rien.
+
+### Installation globale avec pipx
+
+Pour disposer d'une commande `ble-tools` partout (hors venv) :
+
+```
+pipx install .            # commande « ble-tools » globale
+pipx install '.[bluepy]'  # + backend bluepy (Linux, compilation C requise)
+ble-tools doctor
+```
 
 ### Windows / macOS (ou install manuelle)
 
@@ -103,6 +117,7 @@ bleak n'est alors pas obligatoire : sans lui, seul `--backend bluepy` marche.
 | `audit` | Tester l'accès réel à chaque caractéristique et classer la réponse ATT (clair vs protégé) | Oui |
 | `pair` / `unpair` | Appairer (SMP) pour chiffrer le lien, ou supprimer l'appairage ; à encadrer de deux `audit` pour comparer | Oui |
 | `shell` | Session interactive : `info`, `read`, `write`, `listen`, `brute`, `audit`, `pair`, `unpair` sur une seule connexion | Oui (une seule) |
+| `doctor` | Diagnostiquer l'environnement (Python, backends, BlueZ, service, adaptateur) | Non (ne se connecte à rien) |
 
 En ligne de commande, chaque commande qui se connecte ouvre **sa propre
 connexion**, fait son travail puis se déconnecte. Compter environ 1 à 3
@@ -564,6 +579,23 @@ Commandes propres au shell :
   `[ERREUR] ...` et la session continue.
 - Les guillemets fonctionnent pour les valeurs avec espaces : `write 0x2b -d "a b"`.
 - Si la connexion tombe, le shell le signale et s'arrête : relancer la commande.
+
+### doctor : diagnostiquer l'environnement
+
+`doctor` vérifie que la machine est prête **sans se connecter à aucun
+appareil** : version de Python, backends présents (bleak, bluepy), et — sous
+Linux — BlueZ, service `bluetooth`, adaptateur détecté, blocage `rfkill`,
+appartenance au groupe `bluetooth`, présence de `btmgmt`.
+
+```
+python ble_tools.py doctor
+python ble_tools.py --backend bluepy doctor   # vérifie aussi la présence de bluepy
+```
+
+Chaque ligne est marquée `✓` (ok), `!` (point à surveiller) ou `✗`
+(prérequis bloquant). Le code de sortie est `0` si l'environnement est prêt,
+`1` s'il manque un prérequis bloquant — pratique en script ou avant une
+démo. C'est le premier réflexe quand un scan ne trouve rien.
 
 ---
 
