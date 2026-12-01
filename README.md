@@ -40,24 +40,46 @@ périphérique BLE.
 
 ## Installation
 
-Python 3.10 ou plus récent, puis :
+Python 3.10 ou plus récent.
+
+### Linux — script d'installation (recommandé)
+
+Un `install.sh` **vérifie** les prérequis (Python, BlueZ, service, adaptateur,
+permissions), **dit quoi installer** et **demande confirmation `[y/N]`** à
+chaque étape. Il crée un venv `.venv/` dans le dépôt et y installe bleak.
+
+```
+./install.sh              # vérifie et installe (confirmation à chaque étape)
+./install.sh --dry-run    # vérifie seulement, n'installe rien
+./install.sh --yes        # accepte tout automatiquement
+./install.sh --with-bluepy  # propose aussi le backend bluepy (optionnel)
+```
+
+Puis :
+
+```
+.venv/bin/python ble_tools.py recon
+# ou : source .venv/bin/activate ; python ble_tools.py -h
+```
+
+Avec le backend **bleak** (défaut), le scan, la connexion et l'appairage
+marchent **sans root**.
+
+### Windows / macOS (ou install manuelle)
 
 ```
 pip install bleak tabulate
-```
-
-Sous Windows, il faut un adaptateur Bluetooth 4.0+ activé. Aucun pilote
-particulier n'est nécessaire.
-
-Les commandes ci-dessous se lancent depuis la racine du dépôt :
-
-```
 python ble_tools.py <commande> ...
 ```
 
-(sous Linux / macOS : `python3 ble_tools.py ...`)
+Sous Windows, il faut un adaptateur Bluetooth 4.0+ activé ; aucun pilote
+particulier n'est nécessaire. (Sous Linux / macOS en manuel :
+`python3 ble_tools.py ...`.)
 
-Pour le [backend bluepy](#backends--bleak-ou-bluepy) (Linux uniquement) :
+### Backend bluepy (Linux, optionnel, bas niveau)
+
+[bluepy](#backends--bleak-ou-bluepy) ne gère pas l'appairage et demande une
+compilation C. `./install.sh --with-bluepy` s'en occupe, ou à la main :
 
 ```
 sudo apt install libglib2.0-dev
