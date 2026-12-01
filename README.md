@@ -235,6 +235,18 @@ Le nom affiché ici est celui **annoncé** dans l'advertising. Il peut différer
 du *Device Name* exposé dans le serveur GATT (caractéristique `0x2A00`, visible
 avec `info`).
 
+Si l'appareil émet des *manufacturer data*, le **Company ID** (16 bits) est
+résolu en nom de fabricant à partir d'une table BT SIG courante (Apple,
+Samsung, Microsoft, Espressif, Google…) ; un ID hors table est marqué
+`inconnu` plutôt que deviné :
+
+```
+Manufacturer 0x004c (Apple, Inc.) : 1006411da6d49d68
+Manufacturer 0x05a7 (inconnu) : 3c3b5810f0863092eb
+```
+
+La même résolution apparaît dans la section *Appareil* de [`report`](#report--rapport-consolidé).
+
 ---
 
 ### info : lister services et caractéristiques

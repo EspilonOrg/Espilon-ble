@@ -107,6 +107,46 @@ def decode_ble_flags(flag_value):
     return results or ["Aucun flag connu activé"]
 
 
+# ------------------------------------------- Company IDs (manufacturer data)
+
+# Sous-ensemble de la liste officielle BT SIG "Assigned Numbers / Company
+# Identifiers". Volontairement partiel (vendors courants) : un ID absent est
+# signalé "inconnu" plutôt que deviné. Réf : bluetooth.com/specifications/assigned-numbers.
+COMPANY_IDS = {
+    0x0000: "Ericsson Technology Licensing",
+    0x0001: "Nokia Mobile Phones",
+    0x0002: "Intel Corp.",
+    0x0003: "IBM Corp.",
+    0x0006: "Microsoft",
+    0x000A: "Qualcomm",
+    0x000D: "Texas Instruments",
+    0x001D: "Qualcomm",
+    0x004C: "Apple, Inc.",
+    0x0059: "Nordic Semiconductor ASA",
+    0x0075: "Samsung Electronics Co. Ltd.",
+    0x0087: "Garmin International, Inc.",
+    0x009E: "Bose Corporation",
+    0x00C4: "LEGO System A/S",
+    0x00D2: "Dialog Semiconductor",
+    0x00E0: "Google",
+    0x0117: "Logitech International SA",
+    0x012D: "Sony Corporation",
+    0x0157: "Anhui Huami (Xiaomi / Amazfit)",
+    0x0171: "Amazon.com Services LLC",
+    0x02E5: "Espressif Incorporated",
+    0x038F: "Xiaomi Inc.",
+    0x0499: "Ruuvi Innovations Ltd.",
+    0x0646: "Fitbit, Inc.",
+}
+
+
+def company_name(cid):
+    """Nom du fabricant pour un Company ID (16 bits), ou 'inconnu'."""
+    if isinstance(cid, str):
+        cid = int(cid, 16)
+    return COMPANY_IDS.get(cid, "inconnu")
+
+
 # ----------------------------------------------- codes d'erreur ATT (audit)
 
 # Bluetooth Core, Vol 3 Part F §3.4.1.1 : code -> nom.
@@ -314,7 +354,7 @@ async def scan_ble(mac, timeout, hide_unknown=False, full=False, adapter_kw=None
         svcs = [uuid_label(u) for u in dict.fromkeys(e["service_uuids"])]
         print(f"Services    : {', '.join(svcs) or '-'}")
         for cid, data in e["manufacturer_data"].items():
-            print(f"Manufacturer 0x{cid:04x} : {bytes(data).hex()}")
+            print(f"Manufacturer 0x{cid:04x} ({company_name(cid)}) : {bytes(data).hex()}")
         for uuid, data in e["service_data"].items():
             print(f"Service data {uuid} : {fmt_value(data)}")
         return
@@ -989,7 +1029,7 @@ def _report_markdown(rep):
         ["MTU négociée", s["mtu"] if s["mtu"] is not None else "—"],
     ]
     for cid, hexd in t["manufacturer_data"].items():
-        adv_rows.append([f"Manufacturer {cid}", hexd])
+        adv_rows.append([f"Manufacturer {cid} ({company_name(cid)})", hexd])
     out += [tabulate(adv_rows, headers=["Champ", "Valeur"], tablefmt="github"), ""]
 
     out += ["## GATT (structure)", ""]

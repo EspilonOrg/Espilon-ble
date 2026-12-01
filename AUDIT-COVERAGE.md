@@ -23,7 +23,7 @@ Priorités : **P1** cœur de l'audit · **P2** confort/profondeur · **P3** avan
 | Détail des annonces d'un appareil | 🟡 | `recon <mac>` |
 | Décodage **complet des AD structures** (flags, UUIDs 16/32/128, service data, appearance, tx power) | ⬜ P1 | parser AD structuré |
 | **Type d'adresse** (public / random static / RPA / non-resolvable) | ⬜ P1 | lire depuis l'advertising |
-| Lookup **Company ID** (manufacturer data) | ⬜ P2 | table assigned numbers |
+| Lookup **Company ID** (manufacturer data) | ✅ | table BT SIG (`recon`/`report`) |
 | Connectable / scannable / directed | ⬜ P2 | flags PDU |
 | **RPA / rotation de MAC** (traçabilité) observée dans le temps | ⬜ P2 | scan prolongé + corrélation |
 | RSSI dans le temps (proximité) | ⬜ P3 | `recon --watch` |
@@ -131,16 +131,18 @@ Priorités : **P1** cœur de l'audit · **P2** confort/profondeur · **P3** avan
 2. ✅ **`report --diff baseline.json`** (fait) — rejoue l'analyse et pointe les
    changements (advertising stable, GATT ajout/retrait/modif, accès par handle) ;
    code de sortie `2` si différences. Testé sous Windows contre le vrai ESP32.
-3. **P1 — décodage advertising enrichi** (section A) : le type d'adresse et les
-   flags sont déjà dans `report` ; reste le lookup Company ID et le détail des
-   AD structures. *(type d'adresse fin/RPA : mieux côté Linux)*
+3. ✅ **scan passif/actif + lookup Company ID** (fait) — `recon` passif par
+   défaut, `--active` pour les `SCAN_REQ` ; manufacturer data résolue en nom de
+   fabricant (table BT SIG) dans `recon` et `report`. Reste le détail des AD
+   structures brutes (bleak les pré-parse) et le type d'adresse fin/RPA
+   *(mieux côté Linux)*.
 4. **P1 — infos de pairing SMP** (méthode, LESC vs legacy, key size) dans
    `audit --pair`. *(dépend de BlueZ ⇒ Linux)*
 5. **P2** : descripteurs audités (pas que listés), multi-`listen`, bornes de
    `brute`, `report --format html`, `report --pair`.
 
-> Repère plateforme : une partie de #3 se fait **sous Windows** (contre le vrai
-> appareil) ; #4 et le type d'adresse fin demandent **Linux/BlueZ**.
+> Repère plateforme : #4 et le type d'adresse fin demandent **Linux/BlueZ** ;
+> le reste du #3 (AD structures brutes) dépend d'un accès bas niveau.
 
 > Garde-fou CTF : tout développement se teste sur handles **non-challenge**
 > (`0x29`, `0x2b`) ou en lecture seule (`recon`/`info`/`listen`/`audit`).
