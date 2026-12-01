@@ -63,9 +63,14 @@ Cible de référence : BLE CTF ESP32 — MAC `AC:EB:E6:DA:26:8A`, nom `BLECTF_26
 
 ## 3. audit appairage (appairage SMP, bleak uniquement)
 
-- [ ] `python ble_tools.py audit appairage AC:EB:E6:DA:26:8A`
+- [x] `python ble_tools.py audit appairage AC:EB:E6:DA:26:8A`
       → avant / appairage / après / diff des chars débloquées
-- [ ] `python ble_tools.py unpair AC:EB:E6:DA:26:8A` → revient à l'état non appairé
+      *(validé matériel 2026-12-01 : la cible n'impose aucune sécurité — 0 char
+      protégée — donc BlueZ refuse l'appairage (`AuthenticationCanceled`) ; le
+      tool affiche le refus enrichi sans crash, pas de diff car rien à débloquer)*
+- [x] `python ble_tools.py unpair AC:EB:E6:DA:26:8A` → revient à l'état non appairé
+      *(validé 2026-12-01 ; corrige un crash `AssertionError` bleak : unpair ne
+      doit pas ouvrir de connexion, et « device not found » = rien à dés-appairer)*
 - [ ] `python ble_tools.py audit appairage --backend bluepy AC:EB:E6:DA:26:8A`
       → **refus enrichi** (recette `bluetoothctl`), pas de crash
 

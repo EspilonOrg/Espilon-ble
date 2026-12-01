@@ -24,21 +24,21 @@ Vue d'ensemble détaillée (toutes les dimensions, priorités) :
      tant que `Experimental = true` n'est pas activé dans `main.conf`.
   2. **Crash `tabulate`** : `info`/`report` plantaient sous tabulate 0.9.0
      (`preserve_whitespace` n'est pas un kwarg → global `PRESERVE_WHITESPACE`).
+  3. **Crash `unpair`** : `AssertionError` bleak (unpair ouvrait une connexion
+     inutile ; `client.unpair()` démonte le bus → `async with` casse). Exécuté
+     hors connexion ; « device not found » traité comme « rien à dés-appairer ».
 - Francophone. Backend par défaut : **bleak** (Windows + Linux). bluepy = legacy
   Linux bas niveau (nécessite `sudo`).
 
 ## 1. À finir tout de suite (reste de la tâche en cours)
 
-- [ ] **Tester le niveau `audit appairage`** sur l'ESP32. Pas encore validé sur
-      matériel : il **appaire réellement** (bonding + popup Windows possible),
-      donc laissé en test manuel. Procédure sûre :
-      1. `python ble_tools.py audit appairage AC:EB:E6:DA:26:8A`
-         → doit montrer : audit avant / appairage / audit après / diff des chars
-         débloquées par le lien chiffré.
-      2. `python ble_tools.py unpair AC:EB:E6:DA:26:8A` → **restaurer** l'état non
-         appairé après le test.
-      - Idéalement sous **Linux/BlueZ** (SMP mieux exposé). Sous bluepy : doit
-        afficher le refus enrichi (recette `bluetoothctl`), pas de crash.
+- [x] **`audit appairage` validé sur l'ESP32** (Linux/BlueZ, 2026-12-01). La
+      cible BLE CTF n'impose **aucune sécurité** (0 char protégée), donc BlueZ
+      refuse l'appairage (`AuthenticationCanceled`) : chemin de refus enrichi OK,
+      pas de crash, pas de diff (rien à débloquer). `unpair` ensuite = état
+      restauré (et corrigé, cf. §0). **Reste à tester sur un appareil qui
+      impose réellement SMP** pour voir le diff « avant/après » non vide, et sous
+      `--backend bluepy` (refus enrichi attendu).
 - [ ] Reste de [TEST-LINUX.md](TEST-LINUX.md) (sections 0, 4, 5, 6) : seulement
       faisable sur une **vraie machine Linux avec adaptateur BT** (WSL n'a pas de
       contrôleur). `doctor`, backend bluepy, packaging pipx, shell interactif.

@@ -1027,6 +1027,12 @@ async def unpair(client, backend="bleak"):
               "(essayez 'bluetoothctl' sous Linux).")
         return
     except Exception as e:
+        msg = str(e).lower()
+        if "not found" in msg or "does not exist" in msg or "no such" in msg:
+            # Appareil absent du registre de l'adaptateur = aucun bond à retirer.
+            print("[INFO] Rien à dés-appairer (appareil inconnu de l'adaptateur : "
+                  "aucun appairage existant).")
+            return
         print(f"[ÉCHEC] Dés-appairage impossible : {e}")
         return
     print("[OK] Dés-appairé." if ok else
@@ -1854,6 +1860,14 @@ async def main(args):
         if IS_WINDOWS and args.no_cache:
             client_kw["winrt"] = {"use_cached_services": False}
         client = BleakClient(args.mac, timeout=args.connect_timeout, **client_kw)
+
+    if args.command == "unpair":
+        # Le dés-appairage est une opération d'adaptateur : aucune connexion GATT
+        # n'est requise. De plus client.unpair() (BlueZ) démonte le bus D-Bus, ce
+        # qui fait échouer le disconnect de « async with client » (AssertionError).
+        # On l'exécute donc hors connexion.
+        await unpair(client, backend=args.backend)
+        return
 
     async with client:
         if args.mtu is not None:
