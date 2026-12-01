@@ -788,6 +788,10 @@ async def pair(client, backend="bleak"):
         return
     except Exception as e:  # erreurs d'appairage très variables selon l'OS/l'appareil
         print(f"[ÉCHEC] Appairage refusé ou impossible : {e}")
+        print("        Causes probables : l'appareil ne demande aucune sécurité "
+              "(rien à appairer — cf. « 0 protégée » à l'audit) ; il est déjà "
+              "appairé (faites 'unpair' d'abord) ; ou il attend une saisie "
+              "(Passkey) à confirmer dans la fenêtre du système.")
         return
     if ok:
         print("[OK] Appairé — le lien est maintenant chiffré. Relancez "
