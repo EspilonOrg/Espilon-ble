@@ -535,7 +535,7 @@ python ble_tools.py audit gatt AC:EB:E6:DA:26:8A        (connexion + lecture des
 python ble_tools.py audit gatt AC:EB:E6:DA:26:8A --descripteurs   (+ descripteurs : CCCD, user desc, presentation format…)
 python ble_tools.py audit gatt AC:EB:E6:DA:26:8A 0x29 0x2b   (seulement ces handles)
 python ble_tools.py audit appairage AC:EB:E6:DA:26:8A   (audit → appairage SMP → ré-audit)
-sudo python ble_tools.py audit appairage AC:EB:E6:DA:26:8A --smp   (+ capture SMP via btmon : méthode, SC/Legacy, taille de clé)
+python ble_tools.py audit appairage AC:EB:E6:DA:26:8A --smp   (+ capture SMP via btmon : méthode, SC/Legacy, taille de clé ; sudo demandé pour btmon seul)
 python ble_tools.py audit ecriture AC:EB:E6:DA:26:8A 0x2b --probe-data test   (probe d'écriture, handles obligatoires)
 python ble_tools.py audit passif,gatt AC:EB:E6:DA:26:8A (plusieurs niveaux d'un coup)
 python ble_tools.py audit tout AC:EB:E6:DA:26:8A        (passif + actif + gatt + appairage ; écriture reste explicite)
@@ -619,13 +619,17 @@ PDU SMP :
   IO capabilities       : initiateur=DisplayYesNo, répondeur=DisplayYesNo
 ```
 
-`btmon` ouvre la socket *monitor* du noyau : il faut donc lancer la commande
-avec **`sudo`**, sous **Linux**. Si btmon manque ou que les droits sont
-insuffisants, l'appairage se poursuit normalement et l'outil le signale (pas de
-capture SMP). En JSON, le résultat apparaît sous `appairage.smp`. Un **sniffer
-radio** (nRF52840 / Sniffle) ne reste nécessaire que pour observer l'appairage
-*d'autres* appareils, pas le vôtre. Le type d'adresse (public / aléatoire), lui,
-est déjà donné par [`recon`](#recon--scanner).
+`btmon` ouvre la socket *monitor* du noyau et exige **root** — mais **lance la
+commande *sans* `sudo`** : l'outil n'élève **que btmon** (via `sudo`, qui peut
+demander ton mot de passe une fois), pendant que le reste tourne sous ton
+utilisateur, là où `bleak` est installé. (Lancer tout l'outil en `sudo` casserait
+l'import de `bleak` s'il est dans ton site-utilisateur `~/.local`.) Sous
+**Linux** uniquement. Si btmon manque, que sudo est refusé ou que les droits
+sont insuffisants, l'appairage se poursuit normalement et l'outil le signale
+(pas de capture SMP). En JSON, le résultat apparaît sous `appairage.smp`. Un
+**sniffer radio** (nRF52840 / Sniffle) ne reste nécessaire que pour observer
+l'appairage *d'autres* appareils, pas le vôtre. Le type d'adresse (public /
+aléatoire), lui, est déjà donné par [`recon`](#recon--scanner).
 
 ---
 

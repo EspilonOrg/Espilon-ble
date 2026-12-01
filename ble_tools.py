@@ -1272,30 +1272,56 @@ def _smp_summary(parsed):
     return lines
 
 
+def _btmon_capture_cmd(iface, cap):
+    """Commande de capture btmon, élevée via sudo si on n'est pas déjà root.
+    Renvoie (cmd, None) prête à lancer, ou (None, raison) si impossible.
+    Pré-authentifie sudo (prompt une fois) pour que btmon démarre sans retard —
+    sinon il capturerait trop tard pour voir l'échange SMP."""
+    base = ["btmon", "-i", f"hci{iface}", "-w", cap]
+    if os.geteuid() == 0:
+        return base, None  # déjà root (ex. tool lancé en sudo) : btmon direct
+    if not shutil.which("sudo"):
+        return None, "btmon exige root et sudo est absent"
+    print("[INFO] --smp : btmon a besoin de root ; sudo peut demander ton mot de passe…")
+    try:
+        if subprocess.run(["sudo", "-v"]).returncode != 0:
+            return None, "sudo refusé"
+    except OSError as e:
+        return None, f"sudo indisponible ({e})"
+    return ["sudo", "-n", *base], None
+
+
 async def _capture_smp(iface, pair_coro):
     """Lance btmon pendant l'appairage (pair_coro) et parse les PDU SMP capturés
-    localement — pas de sniffer radio. Renvoie le dict parsé, ou None si la
-    capture est impossible. `pair_coro` est toujours awaité exactement une fois."""
+    localement — pas de sniffer radio. N'élève que btmon (sudo), le reste de
+    l'outil tourne sous l'utilisateur (bleak reste accessible). Renvoie le dict
+    parsé, ou None. `pair_coro` est toujours awaité exactement une fois."""
     if not shutil.which("btmon"):
         print("[INFO] --smp : btmon introuvable (paquet 'bluez'). Appairage sans capture SMP.")
         await pair_coro
         return None
     fd, cap = tempfile.mkstemp(prefix="ble_smp_", suffix=".btsnoop")
     os.close(fd)
+    cmd, why = _btmon_capture_cmd(iface, cap)
+    if cmd is None:
+        print(f"[INFO] --smp : {why}. Appairage sans capture SMP.")
+        with contextlib.suppress(OSError):
+            os.unlink(cap)
+        await pair_coro
+        return None
     proc = None
     try:
         try:
-            proc = subprocess.Popen(["btmon", "-i", f"hci{iface}", "-w", cap],
-                                    stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+            proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
         except OSError as e:
             print(f"[INFO] --smp : lancement de btmon impossible ({e}). Sans capture SMP.")
             await pair_coro
             return None
-        await asyncio.sleep(0.4)  # laisser btmon s'attacher à la socket monitor
+        await asyncio.sleep(0.5)  # laisser btmon s'attacher à la socket monitor
         if proc.poll() is not None:  # btmon a quitté aussitôt → droits insuffisants
             err = (proc.stderr.read() or b"").decode("utf-8", "replace").strip()
             print(f"[INFO] --smp : btmon n'a pas pu capturer ({err or 'permission'}). "
-                  "Relance la commande avec sudo. Appairage sans capture SMP.")
+                  "Appairage sans capture SMP.")
             proc = None
             await pair_coro
             return None
@@ -2013,7 +2039,8 @@ def add_audit_args(p):
                         "User Description 0x2901, Presentation Format 0x2904, Extended Properties)")
     p.add_argument("--smp", action="store_true",
                    help="Niveau 'appairage' : capturer le SMP via btmon (méthode, "
-                        "LE Secure Connections vs Legacy, taille de clé). Linux + sudo.")
+                        "LE Secure Connections vs Legacy, taille de clé). Linux ; "
+                        "lance la commande SANS sudo — l'outil élève btmon lui-même.")
     p.add_argument("--json", action="store_true", help="Sortie JSON (niveaux gatt/appairage/ecriture)")
 
 
