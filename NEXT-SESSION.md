@@ -1,0 +1,78 @@
+# À faire — prochaine session Claude
+
+État au **2026-12-01**. Point de reprise rapide pour une session suivante.
+Vue d'ensemble détaillée (toutes les dimensions, priorités) :
+[AUDIT-COVERAGE.md](AUDIT-COVERAGE.md). Validation matérielle :
+[TEST-LINUX.md](TEST-LINUX.md).
+
+> ⚠️ **Règle CTF, non négociable.** L'utilisateur fait le CTF lui-même : **aucun
+> spoiler**. Ne jamais lire/divulguer la valeur d'un handle de flag. Tout test
+> qui écrit se limite aux handles **non-challenge** `0x29` (score) et `0x2b`
+> (submit). Lecture seule (`recon`/`info`/`listen`/`audit passif|actif|gatt`) OK
+> partout. Cible : ESP32 `AC:EB:E6:DA:26:8A` / `BLECTF_268A`.
+
+## 0. État du dépôt
+
+- **14 commits non pushés** sur `main` (ahead 14). **Ne jamais push** — c'est
+  l'utilisateur qui push. Dernier commit : `ed043c8` (échelle d'escalade `audit`).
+- Attribution commits : `Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>`.
+- Windows 11, utilisateur francophone, commandes en PowerShell. Backend par
+  défaut : **bleak** (Windows + Linux). bluepy = legacy Linux bas niveau.
+
+## 1. À finir tout de suite (reste de la tâche en cours)
+
+- [ ] **Tester le niveau `audit appairage`** sur l'ESP32. Pas encore validé sur
+      matériel : il **appaire réellement** (bonding + popup Windows possible),
+      donc laissé en test manuel. Procédure sûre :
+      1. `python ble_tools.py audit appairage AC:EB:E6:DA:26:8A`
+         → doit montrer : audit avant / appairage / audit après / diff des chars
+         débloquées par le lien chiffré.
+      2. `python ble_tools.py unpair AC:EB:E6:DA:26:8A` → **restaurer** l'état non
+         appairé après le test.
+      - Idéalement sous **Linux/BlueZ** (SMP mieux exposé). Sous bluepy : doit
+        afficher le refus enrichi (recette `bluetoothctl`), pas de crash.
+- [ ] Reste de [TEST-LINUX.md](TEST-LINUX.md) (sections 0, 4, 5, 6) : seulement
+      faisable sur une **vraie machine Linux avec adaptateur BT** (WSL n'a pas de
+      contrôleur). `doctor`, backend bluepy, packaging pipx, shell interactif.
+
+## 2. Roadmap (priorisée dans AUDIT-COVERAGE.md)
+
+**P1 (cœur) :**
+- [ ] **Infos de pairing SMP** dans `audit appairage` : méthode (Just Works /
+      Passkey / Numeric Comp), LE Secure Connections vs Legacy, taille de clé.
+      ⇒ dépend de **BlueZ / Linux** (`btmon` ou sniffer ; hors portée bleak/bluepy).
+- [ ] **Audit au niveau descripteur** (pas que les caractéristiques) : étendre
+      `audit gatt` aux descripteurs (CCCD, user desc, presentation format…).
+- [ ] **Décodage complet des AD structures** advertising (flags, UUIDs 16/32/128,
+      service data, appearance, tx power) + **type d'adresse** (public / random
+      static / RPA / non-resolvable). Le Company ID est déjà résolu (`2fc62b2`).
+
+**P2 (confort/profondeur) :**
+- [ ] `report --format html` (aujourd'hui MD/JSON).
+- [ ] `report --pair` : inclure un `audit appairage` dans le rapport consolidé.
+- [ ] `listen` multi-caractéristiques en une session.
+- [ ] `brute --lengths` : tests de bornes (longueur mini/maxi, MTU, overflow) +
+      détection crash/déconnexion pendant l'écriture.
+
+**P3 / ultérieur :**
+- [ ] Accès bas niveau (HCI brut / mgmt, PHY, paramètres de connexion) — cf.
+      mémoire : lib maison possible (scapy/D-Bus/btmgmt), **pas bluepy**.
+- [ ] **Bluetooth Classic** (SDP, RFCOMM, profils) : pile séparée, phase
+      ultérieure. Pas du BLE.
+
+## 3. Hors scope « client GATT » (à orchestrer, pas réimplémenter)
+
+Sniffing radio (nRF52840 / Ubertooth + Wireshark), MITM actif, capture/crack
+SMP : nécessitent du **matériel dédié**. L'outil peut documenter/lancer, pas
+remplacer. Détail dans AUDIT-COVERAGE.md §J.
+
+## 4. Repères d'architecture (pour reprendre vite)
+
+- Fichier unique : `ble_tools.py` (~1760 lignes). Docs : `README.md`,
+  `AUDIT-COVERAGE.md`, `TEST-LINUX.md`.
+- Moteur d'escalade `audit` : constantes `AUDIT_LEVELS`, `_AUDIT_TOUT`,
+  `_AUDIT_CONN`, `_AUDIT_SCAN` ; `parse_audit_levels()` ; `_audit_connected()`
+  (gatt/appairage/ecriture sur une même connexion) ; bannières via
+  `_audit_banner(level, as_json)` (→ stderr si `--json`).
+- Les niveaux lecture (`passif`/`actif`/`gatt`) n'émettent/écrivent jamais ;
+  seul `ecriture` modifie l'appareil (handles obligatoires sauf `--ecrire-tout`).
