@@ -1,0 +1,1108 @@
+#!/usr/bin/env python3
+"""Outils BLE : backend bleak (défaut, Windows/Linux/macOS) ou bluepy (Linux, --backend bluepy).
+
+Exemples :
+    python ble_tools.py recon
+    python ble_tools.py recon AC:EB:E6:DA:26:8A
+    python ble_tools.py info AC:EB:E6:DA:26:8A
+    python ble_tools.py read AC:EB:E6:DA:26:8A --hex 0x29
+    python ble_tools.py write AC:EB:E6:DA:26:8A --hex 0x2b -d "12345678901234567890"
+    python ble_tools.py write AC:EB:E6:DA:26:8A --hex 0x35 -d 07 --hex-data
+    python ble_tools.py write AC:EB:E6:DA:26:8A --uuid 0000ff0c-0000-1000-8000-00805f9b34fb -d test --listen
+    python ble_tools.py listen AC:EB:E6:DA:26:8A --hex 0x3f
+    python ble_tools.py brute AC:EB:E6:DA:26:8A 0x2a -r 0-255 --match "^OK"
+    python ble_tools.py shell AC:EB:E6:DA:26:8A      (une seule connexion, commandes interactives)
+    sudo python3 ble_tools.py --backend bluepy --mtu 100 read AC:EB:E6:DA:26:8A 0x29   (Linux)
+
+Handles : bleak numérote une caractéristique par le handle de sa *déclaration*,
+alors que gatttool utilise le handle de sa *valeur* (= déclaration + 1).
+Les deux sont acceptés : si le handle donné n'est ni une caractéristique ni un
+descripteur, on cherche la caractéristique dont la valeur est à ce handle.
+"""
+import argparse
+import asyncio
+import contextlib
+import json
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import time
+
+import tabulate as tabulate_module
+from tabulate import tabulate
+
+try:
+    from bleak import BleakClient, BleakScanner
+    from bleak.exc import BleakError
+    from bleak.uuids import uuidstr_to_str
+    HAVE_BLEAK = True
+except ImportError:  # possible sous Linux si seul bluepy est installé
+    HAVE_BLEAK = False
+
+    class BleakError(Exception):
+        pass
+
+    def uuidstr_to_str(u):
+        return "Unknown"
+
+MAC_RE = re.compile(r"^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$")
+IS_LINUX = sys.platform.startswith("linux")
+IS_WINDOWS = sys.platform == "win32"
+
+# erreurs BLE attendues ; BluepyError s'y ajoute quand le backend bluepy est chargé
+BLE_ERRORS = (BleakError,)
+BACKENDS = ("bleak", "bluepy")
+
+
+def load_bluepy():
+    """Importe le backend bluepy (Linux) et ajoute ses erreurs à BLE_ERRORS."""
+    global BLE_ERRORS
+    try:
+        import bluepy_backend
+    except ImportError as e:
+        print(f"[ERROR] backend bluepy indisponible ({e}). Installez-le : pip install bluepy")
+        sys.exit(1)
+    if bluepy_backend.BluepyError not in BLE_ERRORS:
+        BLE_ERRORS += (bluepy_backend.BluepyError,)
+    return bluepy_backend
+
+
+# ---------------------------------------------------------------- utilitaires
+
+def fmt_value(data: bytes) -> str:
+    """Texte si la valeur est imprimable, sinon hex."""
+    data = bytes(data)
+    try:
+        text = data.decode("utf-8").rstrip("\x00")
+        if text.isprintable() and (text or not data):
+            return text
+    except UnicodeDecodeError:
+        pass
+    return data.hex()
+
+
+def parse_handle(value: str) -> int:
+    return int(value, 16)
+
+
+def decode_ble_flags(flag_value):
+    """Décode le champ Flags (AD type 0x01) d'une publicité BLE."""
+    if isinstance(flag_value, str):
+        flag_value = int(flag_value, 16)
+    results = []
+    if flag_value & 0x01:
+        results.append("LE Limited Discoverable Mode")
+    if flag_value & 0x02:
+        results.append("LE General Discoverable Mode")
+    if flag_value & 0x04:
+        results.append("BR/EDR Not Supported")
+    if flag_value & 0x08:
+        results.append("Simultaneous LE and BR/EDR (Controller)")
+    if flag_value & 0x10:
+        results.append("Simultaneous LE and BR/EDR (Host)")
+    if flag_value & 0xE0:
+        results.append("Reserved bits set (unexpected)")
+    return results or ["Aucun flag connu activé"]
+
+
+# ----------------------------------------------- codes d'erreur ATT (audit)
+
+# Bluetooth Core, Vol 3 Part F §3.4.1.1 : code -> nom.
+ATT_ERRORS = {
+    0x01: "Invalid Handle",
+    0x02: "Read Not Permitted",
+    0x03: "Write Not Permitted",
+    0x04: "Invalid PDU",
+    0x05: "Insufficient Authentication",
+    0x06: "Request Not Supported",
+    0x07: "Invalid Offset",
+    0x08: "Insufficient Authorization",
+    0x09: "Prepare Queue Full",
+    0x0A: "Attribute Not Found",
+    0x0B: "Attribute Not Long",
+    0x0C: "Insufficient Encryption Key Size",
+    0x0D: "Invalid Attribute Value Length",
+    0x0E: "Unlikely Error",
+    0x0F: "Insufficient Encryption",
+    0x10: "Unsupported Group Type",
+    0x11: "Insufficient Resources",
+    0x12: "Database Out Of Sync",
+    0x13: "Value Not Allowed",
+}
+# codes qui trahissent une vraie protection de sécurité (vs simple permission)
+ATT_SECURITY = {0x05, 0x08, 0x0C, 0x0F}
+ATT_PERMISSION = {0x02, 0x03}
+
+
+def _find_att_code(msg, op):
+    """Retrouve un code d'erreur ATT dans le message d'exception (bleak/bluepy).
+
+    Les trois backends le formulent autrement : WinRT donne le nom
+    (`InsufficientAuthentication`), BlueZ un nom D-Bus (`NotPermitted`),
+    bluepy un `code: N`. `op` ('read'/'write') lève l'ambiguïté de NotPermitted.
+    """
+    low = msg.lower()
+    nospace = re.sub(r"[\s_]", "", low)
+    # 1) nom ATT complet (WinRT GattProtocolError, ou texte « write not permitted »)
+    for code, name in ATT_ERRORS.items():
+        if re.sub(r"\s", "", name.lower()) in nospace:
+            return code
+    # 2) noms d'erreur D-Bus de BlueZ
+    if "notauthorized" in nospace:
+        return 0x05
+    if "notpermitted" in nospace:
+        return 0x03 if op == "write" else 0x02
+    if "notsupported" in nospace:
+        return 0x06
+    if "invalidvaluelength" in nospace:
+        return 0x0D
+    # 3) bluepy : « code: 5 »
+    m = re.search(r"code:?\s*(\d+)", low)
+    if m and int(m.group(1)) in ATT_ERRORS:
+        return int(m.group(1))
+    # 4) code hex près d'un mot d'erreur
+    m = re.search(r"(?:error|status|protocol)[^0-9a-fx]*0x([0-9a-f]{2})", low)
+    if m and int(m.group(1), 16) in ATT_ERRORS:
+        return int(m.group(1), 16)
+    return None
+
+
+def classify_att(exc, op):
+    """Exception BLE -> {code, name, category, error}. category : secure/perm/other."""
+    msg = str(exc)
+    code = _find_att_code(msg, op)
+    if code is None:
+        return {"code": None, "name": None, "category": "other", "error": msg}
+    cat = "secure" if code in ATT_SECURITY else "perm" if code in ATT_PERMISSION else "other"
+    return {"code": code, "name": ATT_ERRORS[code], "category": cat, "error": msg}
+
+
+# ------------------------------------------------------- spoof MAC (Linux)
+
+def run(cmd):
+    try:
+        return subprocess.check_output(cmd, shell=True, text=True).strip()
+    except subprocess.CalledProcessError as e:
+        print(f"[ERREUR] {cmd} -> {e.output}")
+        sys.exit(1)
+
+
+def get_current_mac(iface):
+    output = run(f"hciconfig hci{iface}")
+    match = re.search(r"BD Address: ([0-9A-Fa-f:]{17})", output)
+    if match:
+        return match.group(1).upper()
+    raise RuntimeError(f"MAC Bluetooth non trouvée sur hci{iface}")
+
+
+def set_mac(iface, new_mac):
+    run(f"sudo hciconfig hci{iface} down")
+    run(f"sudo btmgmt --index {iface} public-addr {new_mac}")
+    run(f"sudo hciconfig hci{iface} up")
+    time.sleep(1)
+
+
+# ----------------------------------------------------------------- recon
+
+def _adv_details(adv):
+    """Infos dépendantes de la plateforme : flags, type d'adresse, connectable."""
+    flags = addr_type = connectable = None
+    pdata = adv.platform_data
+    if IS_WINDOWS and len(pdata) > 1 and pdata[1] is not None:
+        ev = pdata[1].adv or pdata[1].scan
+        if ev is not None:
+            try:
+                f = ev.advertisement.flags
+                flags = int(f) if f is not None else None
+            except Exception:
+                pass
+            try:
+                addr_type = "random" if int(ev.bluetooth_address_type) == 1 else "public"
+            except Exception:
+                pass
+            try:
+                connectable = bool(ev.is_connectable)
+            except Exception:
+                pass
+    elif IS_LINUX and len(pdata) > 1 and isinstance(pdata[1], dict):
+        props = pdata[1]
+        addr_type = props.get("AddressType")
+        adv_flags = props.get("AdvertisingFlags")
+        if adv_flags:
+            flags = adv_flags[0]
+    return flags, addr_type, connectable
+
+
+async def scan_bleak(timeout, adapter_kw=None):
+    """Scan avec bleak -> liste de dicts (même format que bluepy_backend.parse_scan_entry)."""
+    found = await BleakScanner.discover(timeout=timeout, return_adv=True, **(adapter_kw or {}))
+    entries = []
+    for dev, adv in found.values():
+        flags, addr_type, connectable = _adv_details(adv)
+        entries.append({
+            "address": dev.address.upper(),
+            "name": adv.local_name or dev.name,
+            "addr_type": addr_type,
+            "connectable": connectable,
+            "rssi": adv.rssi,
+            "flags": flags,
+            "tx_power": adv.tx_power,
+            "service_uuids": list(adv.service_uuids),
+            "manufacturer_data": dict(adv.manufacturer_data),
+            "service_data": dict(adv.service_data),
+        })
+    return entries
+
+
+async def scan_ble(mac, timeout, hide_unknown=False, full=False, adapter_kw=None, backend="bleak",
+                   iface="0"):
+    print(f"Scan BLE ({backend})... (durée : {timeout}s)")
+    if backend == "bluepy":
+        found = await load_bluepy().scan(timeout, iface)
+    else:
+        found = await scan_bleak(timeout, adapter_kw)
+    if not found:
+        print("Aucun périphérique trouvé.")
+        return
+
+    if mac is None:
+        table = []
+        for e in found:
+            if hide_unknown and not e["name"]:
+                continue
+            table.append([e["address"], e["name"] or "<inconnu>", e["addr_type"] or "?",
+                          "?" if e["connectable"] is None else e["connectable"], e["rssi"]])
+        table.sort(key=lambda r: r[4], reverse=True)
+        if full:
+            headers = ["Adresse", "Name", "Type", "Connectable", "RSSI (dBm)"]
+            print(tabulate(table, headers=headers, tablefmt="fancy_grid"))
+        else:
+            print(tabulate([[r[0], r[1], r[4]] for r in table],
+                           headers=["Adresse", "Name", "RSSI (dBm)"], tablefmt="fancy_grid"))
+        return
+
+    for e in found:
+        if e["address"] != mac.upper():
+            continue
+        flags = e["flags"]
+        print(f"Adresse     : {e['address']}")
+        print(f"Nom         : {e['name'] or '<inconnu>'}")
+        print(f"Type        : {e['addr_type'] or '?'}")
+        print(f"Connectable : {'?' if e['connectable'] is None else e['connectable']}")
+        print(f"Flags       : {', '.join(decode_ble_flags(flags)) if flags is not None else 'Aucun flag'}")
+        print(f"RSSI        : {e['rssi']} dBm")
+        print(f"TX power    : {e['tx_power'] if e['tx_power'] is not None else '?'}")
+        svcs = [uuid_label(u) for u in dict.fromkeys(e["service_uuids"])]
+        print(f"Services    : {', '.join(svcs) or '-'}")
+        for cid, data in e["manufacturer_data"].items():
+            print(f"Manufacturer 0x{cid:04x} : {bytes(data).hex()}")
+        for uuid, data in e["service_data"].items():
+            print(f"Service data {uuid} : {fmt_value(data)}")
+        return
+    print(f"{mac} non trouvé pendant le scan.")
+
+
+# ------------------------------------------------------- résolution cible
+
+def resolve(client, handle=None, uuid=None):
+    """Retourne ('char', obj) ou ('desc', obj) pour un handle ou un UUID."""
+    services = client.services
+    if uuid is not None:
+        char = services.get_characteristic(uuid)
+        if char is None:
+            raise BleakError(f"Aucune caractéristique avec l'UUID {uuid}")
+        return "char", char
+
+    char = services.get_characteristic(handle)
+    if char is not None:
+        return "char", char
+    desc = services.get_descriptor(handle)
+    if desc is not None:
+        return "desc", desc
+    # handle de valeur façon gatttool -> déclaration = handle - 1
+    char = services.get_characteristic(handle - 1)
+    if char is not None:
+        print(f"[INFO] 0x{handle:04x} est le handle de valeur de la caractéristique 0x{handle - 1:04x}")
+        return "char", char
+    raise BleakError(f"Aucune caractéristique ni descripteur au handle 0x{handle:04x}")
+
+
+def notify_target(client, kind, obj):
+    """Caractéristique à laquelle s'abonner (un CCCD renvoie vers sa caractéristique)."""
+    if kind == "desc":
+        return client.services.get_characteristic(obj.characteristic_handle)
+    return obj
+
+
+# --------------------------------------------------------------- commandes
+
+SIG_BASE = "-0000-1000-8000-00805f9b34fb"
+SHORT_NAMES = {"2902": "CCCD (notif/indic on-off)", "2901": "User Description",
+               "2900": "Extended Properties"}
+
+
+def uuid_label(u, show_all=False):
+    """UUID court + nom lisible (table du Bluetooth SIG fournie par bleak).
+
+    0x1800 -> "0x1800 Generic Access Profile" ; UUID propriétaire 128 bits
+    -> tronqué (ou complet avec --all).
+    """
+    u = str(u).lower()
+    if u.endswith(SIG_BASE) and u.startswith("0000"):
+        name = SHORT_NAMES.get(u[4:8]) or uuidstr_to_str(u).removesuffix(" Profile")
+        label = f"0x{u[4:8]}"
+        if name and name != "Unknown":
+            label += f" {'(custom)' if name == 'Vendor specific' else name}"
+        return f"{label}\n{u}" if show_all else label
+    return u if show_all else u[:8] + "..."
+
+
+# propriété bleak -> lettre ; chaque lettre a sa position fixe dans la colonne
+PROP_ABBR = {
+    "read": "R", "write": "W", "write-without-response": "w", "notify": "N",
+    "indicate": "I", "broadcast": "B", "authenticated-signed-writes": "S",
+    "extended-properties": "X", "reliable-write": "r", "writable-auxiliaries": "a",
+}
+
+
+def fit_last_column(table, headers):
+    """Tronque la dernière colonne pour que le tableau tienne dans le terminal."""
+    term = shutil.get_terminal_size(fallback=(200, 24)).columns
+    ncols = len(headers)
+    widths = [max(len(line) for row in table + [headers] for line in str(row[i]).split("\n"))
+              for i in range(ncols - 1)]
+    # bordure "│ x " par colonne + "│" final ; padding tabulate désactivé (MIN_PADDING = 0)
+    room = max(20, term - sum(widths) - 3 * ncols - 2)
+    for row in table:
+        v = str(row[-1])
+        if len(v) > room:
+            row[-1] = v[:room - 1] + "…"
+
+
+async def show_info(client, show_all=False, show_desc=False, compact=False):
+    def short(u):
+        return uuid_label(u, show_all)
+
+    rows = []  # (service, carac, handle, handle gatttool, propriétés, valeur)
+    for svc in client.services:
+        first = True
+        for char in svc.characteristics:
+            value = ""
+            if "read" in char.properties:
+                try:
+                    value = fmt_value(await client.read_gatt_char(char))
+                except Exception as e:
+                    value = f"[Erreur] {e}"
+            rows.append((short(svc.uuid) if first else "", short(char.uuid),
+                         f"0x{char.handle:04x}", f"0x{char.handle + 1:04x}",
+                         set(char.properties), value))
+            first = False
+            if show_desc:
+                for desc in char.descriptors:
+                    try:
+                        dval = fmt_value(await client.read_gatt_descriptor(desc.handle))
+                    except Exception as e:
+                        dval = f"[Erreur] {e}"
+                    rows.append(("", f" └ {short(desc.uuid)}", f"0x{desc.handle:04x}",
+                                 f"0x{desc.handle:04x}", set(), dval))
+
+    # une seule colonne : une position fixe par propriété présente sur
+    # l'appareil, pour que les lettres s'alignent (R W / RW N / R  I ...)
+    present = set().union(*(r[4] for r in rows)) if rows else set()
+    props = [p for p in PROP_ABBR if p in present]
+    def cell(ps):
+        s = " ".join(PROP_ABBR[p] if p in ps else " " for p in props)
+        return s if s.strip() else ""
+    table = [[*r[:4], cell(r[4]), r[5]] for r in rows]
+    headers = ["Service", "Caractéristique", "Handle", "gatttool", "Props", "Valeur"]
+    if not show_all:
+        fit_last_column(table, headers)
+    tabulate_module.MIN_PADDING = 0
+    print(tabulate(table, headers=headers, tablefmt="rounded_outline" if compact else "rounded_grid",
+                   preserve_whitespace=True))
+    print("Props : " + "  ".join(f"{PROP_ABBR[p]}={p}" for p in props))
+    if not show_all:
+        print("Valeurs tronquées à la largeur du terminal : --all pour tout afficher.")
+
+
+async def read_char(client, handle, uuid, count=1):
+    kind, obj = resolve(client, handle, uuid)
+
+    async def read_once():
+        if kind == "desc":
+            return await client.read_gatt_descriptor(obj.handle)
+        return await client.read_gatt_char(obj)
+
+    if count <= 1:
+        print(fmt_value(await read_once()))
+        return
+
+    # N lectures sur la même connexion ; on signale chaque changement de valeur
+    t0 = time.monotonic()
+    previous = None
+    for i in range(1, count + 1):
+        text = fmt_value(await read_once())
+        if text != previous:
+            if previous is not None:
+                print(" " * 40, end="\r")
+            print(f"Lecture {i} : {text}", flush=True)
+            previous = text
+        if i % 25 == 0 and i < count:
+            print(f"  ... {i}/{count}", end="\r", flush=True)
+    print(" " * 40, end="\r")
+    print(f"{count} lectures en {time.monotonic() - t0:.1f}s. Dernière valeur : {previous}")
+
+
+async def wait_notifications(client, char, duration):
+    def handler(sender, data):
+        print(f"[0x{char.handle:04x}] Notification : {fmt_value(data)}", flush=True)
+
+    props = char.properties
+    if "notify" not in props and "indicate" not in props:
+        reason = f"n'annonce ni notify ni indicate ({','.join(props)})"
+    elif not any(str(d.uuid).lower().startswith("00002902") for d in char.descriptors):
+        # notify/indicate annoncé, mais pas de CCCD (0x2902) où écrire l'abonnement
+        reason = f"annonce {','.join(props)} mais n'a pas de CCCD (0x2902)"
+    else:
+        await client.start_notify(char, handler)
+        return True
+
+    if getattr(client, "accepts_unsolicited", False):
+        # bluepy : rien à écrire, mais les notifications reçues sont transmises quand même
+        print(f"[INFO] 0x{char.handle:04x} {reason} : pas d'abonnement possible, "
+              "écoute des notifications non sollicitées (bluepy).")
+        await client.start_notify(char, handler, enable_cccd=False)
+        return True
+    print(f"[ATTENTION] 0x{char.handle:04x} {reason} : impossible de s'y abonner. "
+          "Le système ignore les notifications non sollicitées "
+          "(sous Linux : --backend bluepy, ou gatttool --listen).")
+    return False
+
+
+async def listen_loop(duration):
+    if duration > 0:
+        await asyncio.sleep(duration)
+    else:
+        while True:
+            await asyncio.sleep(5)
+            print("⏳ En attente...", flush=True)
+
+
+async def write_char(client, handle, uuid, data, hex_data=False, listen=False,
+                     no_response=False, duration=0):
+    kind, obj = resolve(client, handle, uuid)
+    value = bytes.fromhex(data) if hex_data else data.encode("utf-8")
+
+    subscribed = False
+    if listen:
+        # s'abonner AVANT d'écrire, sinon on rate la notification
+        target = notify_target(client, kind, obj)
+        try:
+            subscribed = await wait_notifications(client, target, duration)
+        except Exception as e:
+            print(f"[ATTENTION] abonnement impossible : {e}")
+
+    if kind == "desc":
+        await client.write_gatt_descriptor(obj.handle, value)
+    else:
+        await client.write_gatt_char(obj, value, response=not no_response)
+    print("Écriture réussie.")
+
+    if subscribed:
+        target = notify_target(client, kind, obj)
+        print(f"📡 Écoute des notifications de 0x{target.handle:04x}... "
+              f"({f'{duration:g}s' if duration > 0 else 'Ctrl+C pour quitter'})", flush=True)
+        try:
+            await listen_loop(duration)
+        finally:
+            await stop_notify_quietly(client, target)
+
+
+async def listen(client, handle, uuid, duration=0):
+    kind, obj = resolve(client, handle, uuid)
+    char = notify_target(client, kind, obj)
+    if await wait_notifications(client, char, duration):
+        print(f"📡 Écoute des notifications de 0x{char.handle:04x}... "
+              f"({f'{duration:g}s' if duration > 0 else 'Ctrl+C pour quitter'})", flush=True)
+        try:
+            await listen_loop(duration)
+        finally:
+            await stop_notify_quietly(client, char)
+
+
+def parse_range(value: str):
+    """'0-255', '0x00-0xff' ou '10' -> (début, fin) inclus."""
+    a, _, b = value.partition("-")
+    start = int(a, 0)
+    end = int(b, 0) if b else start
+    if start < 0 or end < start:
+        raise argparse.ArgumentTypeError(f"plage invalide : {value}")
+    return start, end
+
+
+def brute_payloads(rng, width, wordlist, hex_data):
+    """Génère (libellé, octets) à essayer."""
+    if wordlist:
+        with open(wordlist, encoding="utf-8") as f:
+            for line in f:
+                word = line.rstrip("\r\n")
+                if word:
+                    yield word, bytes.fromhex(word) if hex_data else word.encode("utf-8")
+        return
+    start, end = rng
+    if end >= 256 ** width:
+        raise ValueError(f"fin de plage 0x{end:x} trop grande pour {width} octet(s) (--bytes)")
+    for i in range(start, end + 1):
+        yield f"0x{i:0{width * 2}x}", i.to_bytes(width, "big")
+
+
+async def brute(client, handle, uuid, rng=(0, 255), width=1, wordlist=None, hex_data=False,
+                check=None, match=None, no_response=False, delay=0.0, stop=False, quiet=False):
+    """Écrit chaque valeur, relit après chacune et affiche ce qui se passe pour toutes."""
+    if not wordlist and rng[1] >= 256 ** width:
+        raise ValueError(f"fin de plage 0x{rng[1]:x} trop grande pour {width} octet(s) (--bytes)")
+    kind, obj = resolve(client, handle, uuid)
+    ckind, cobj = resolve(client, check, None) if check is not None else (kind, obj)
+
+    async def read_back():
+        if ckind == "desc":
+            return bytes(await client.read_gatt_descriptor(cobj.handle))
+        return bytes(await client.read_gatt_char(cobj))
+
+    async def write(value):
+        if kind == "desc":
+            await client.write_gatt_descriptor(obj.handle, value)
+        else:
+            await client.write_gatt_char(obj, value, response=not no_response)
+
+    pattern = re.compile(match) if match else None
+    previous = fmt_value(await read_back())
+    print(f"Valeur initiale de 0x{cobj.handle:04x} : {previous}")
+    print("Légende : ★ = réponse différente de la précédente"
+          + (f", ✅ = matche /{match}/" if pattern else "")
+          + (" | arrêt au premier " + ("match" if pattern else "changement") if stop else ""),
+          flush=True)
+
+    t0 = time.monotonic()
+    results = {}  # réponse -> liste des valeurs essayées qui l'ont produite
+    tried = 0
+    for label, value in brute_payloads(rng, width, wordlist, hex_data):
+        try:
+            await write(value)
+            if delay:
+                await asyncio.sleep(delay)
+            text = fmt_value(await read_back())
+        except BLE_ERRORS as e:
+            if not client.is_connected:
+                print(f"[ERREUR] connexion perdue après {tried} essais ({label}).")
+                break
+            text = f"[ERREUR] {e}"
+        tried += 1
+        results.setdefault(text, []).append(label)
+        changed = text != previous
+        hit = bool(pattern and pattern.search(text))
+        previous = text
+        if not quiet or changed or hit:
+            mark = ("✅" if hit else "  ") + ("★" if changed else " ")
+            print(f"{mark} {label} -> {text}", flush=True)
+        if stop and (hit if pattern else changed):
+            break
+
+    print(f"\n{tried} essais en {time.monotonic() - t0:.1f}s, "
+          f"{len(results)} réponse(s) différente(s) :")
+    rows = []
+    for text, labels in sorted(results.items(), key=lambda kv: len(kv[1])):
+        shown = ", ".join(labels[:6]) + (f", … (+{len(labels) - 6})" if len(labels) > 6 else "")
+        rows.append([len(labels), shown, text])
+    print(tabulate(rows, headers=["Nb", "Valeurs envoyées", "Réponse"], tablefmt="rounded_outline",
+                   disable_numparse=True))
+
+
+async def _probe_read(client, char):
+    try:
+        return {"ok": True, "value": bytes(await client.read_gatt_char(char))}
+    except Exception as e:  # noqa: BLE001 — on classe l'erreur, on ne l'avale pas
+        return {"ok": False, **classify_att(e, "read")}
+
+
+async def _probe_write(client, char, payload):
+    try:
+        await client.write_gatt_char(char, payload, response=True)
+        return {"ok": True, "value": payload}
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, **classify_att(e, "write")}
+
+
+def _audit_verdict(props, r, w):
+    """Résume l'accès réel d'une caractéristique (sécurité d'abord)."""
+    for res in (r, w):
+        if res and not res["ok"] and res["category"] == "secure":
+            return "secure", f"🔒 protégé — {res['name']}"
+    findings = []
+    if r and r["ok"]:
+        findings.append("lisible en clair" + (" (non annoncé !)" if "read" not in props else ""))
+    if w and w["ok"]:
+        findings.append("INSCRIPTIBLE en clair" + (" (non annoncé !)" if "write" not in props else ""))
+    if findings:
+        return "open", "⚠️ " + " + ".join(findings)
+    notes = []
+    for label, res in (("lecture", r), ("écriture", w)):
+        if res and not res["ok"] and res["code"] is not None:
+            notes.append(f"{label} : {res['name']}")
+        elif res and not res["ok"]:
+            notes.append(f"{label} : erreur")
+    return "none", ", ".join(notes) or "—"
+
+
+def _probe_cell(res, show_values):
+    if res is None:
+        return "—"
+    if res.get("skipped"):
+        return res["skipped"]
+    if res["ok"]:
+        n = len(res.get("value", b""))
+        if show_values and "value" in res:
+            return f"✓ {fmt_value(res['value'])}"
+        return f"✓ en clair ({n} o)"
+    if res["code"] is not None:
+        sym = "🔒" if res["category"] == "secure" else "✗"
+        short = ATT_ERRORS[res["code"]].replace("Insufficient ", "").replace(" Not Permitted", " interdit")
+        return f"{sym} 0x{res['code']:02x} {short}"
+    return "✗ erreur"
+
+
+async def audit(client, handles=None, uuids=None, probe_write=False, probe_data=None,
+                show_values=False, as_json=False, probe_write_all=False):
+    """Tente de lire (et d'écrire, en option) chaque caractéristique et mappe la
+    réponse ATT en verdict : accessible en clair, protégé, ou simple permission."""
+    scoped = bool(handles or uuids)
+    if probe_write and not scoped and not probe_write_all:
+        # écrire sans cible choisie = écrire sur TOUTES les caractéristiques
+        print("[REFUS] --probe-write sans handle écrirait sur TOUTES les caractéristiques : "
+              "sur une cible inconnue, une écriture peut déclencher une action, un reset ou "
+              "un passage en DFU. Indiquez les handles à tester "
+              "(ex. audit <mac> 0x2b --probe-write), ou --probe-write-all pour forcer.")
+        return
+    if scoped:
+        chars = []
+        # en --json, les [INFO] de résolution vont sur stderr pour ne pas casser le flux
+        with contextlib.redirect_stdout(sys.stderr if as_json else sys.stdout):
+            for h in handles or []:
+                kind, obj = resolve(client, h, None)
+                if kind == "char":
+                    chars.append(obj)
+                else:
+                    print(f"[INFO] 0x{h:04x} n'est pas une caractéristique, ignoré.")
+            for u in uuids or []:
+                chars.append(resolve(client, None, u)[1])
+    else:
+        chars = [c for svc in client.services for c in svc.characteristics]
+
+    if not chars:
+        print("Aucune caractéristique à auditer.")
+        return
+
+    write_payload = probe_data.encode("utf-8") if probe_data is not None else None
+    rows, records = [], []
+    for char in chars:
+        props = set(char.properties)
+        r = await _probe_read(client, char)
+        w = None
+        if probe_write:
+            payload = write_payload
+            if payload is None and r["ok"] and r.get("value"):
+                payload = r["value"]  # réécrit la valeur lue : le moins destructif
+            if payload is None:
+                w = {"skipped": "non testé (write-only : --probe-data)"}
+            else:
+                w = await _probe_write(client, char, payload)
+
+        if not client.is_connected:
+            print(f"[ERREUR] connexion perdue pendant l'audit de 0x{char.handle:04x}.")
+            break
+
+        sev, verdict = _audit_verdict(props, r, w if w and "skipped" not in w else None)
+        announced = " ".join(PROP_ABBR[p] for p in PROP_ABBR if p in props) or "-"
+        rows.append([f"0x{char.handle:04x}", f"0x{char.handle + 1:04x}", uuid_label(char.uuid),
+                     announced, _probe_cell(r, show_values),
+                     _probe_cell(w, show_values), verdict])
+        rec = {"handle": char.handle, "value_handle": char.handle + 1,
+               "uuid": str(char.uuid), "properties": sorted(props),
+               "read": _json_probe(r, show_values), "verdict": verdict, "severity": sev}
+        if w is not None:
+            rec["write"] = _json_probe(w, show_values)
+        records.append(rec)
+
+    if as_json:
+        print(json.dumps(records, indent=2, ensure_ascii=False))
+        return
+
+    headers = ["Handle", "gatttool", "Caractéristique", "Annoncé", "Lecture", "Écriture", "Verdict"]
+    tabulate_module.MIN_PADDING = 0
+    print(tabulate(rows, headers=headers, tablefmt="rounded_grid"))
+    print("Props : " + "  ".join(f"{PROP_ABBR[p]}={p}" for p in PROP_ABBR
+                                  if any(PROP_ABBR[p] in row[3] for row in rows)))
+    opens = sum(1 for r in records if r["severity"] == "open")
+    secs = sum(1 for r in records if r["severity"] == "secure")
+    print(f"\n{len(records)} caractéristique(s) : ⚠️ {opens} accessible(s) en clair, "
+          f"🔒 {secs} protégée(s) par la sécurité du lien.")
+    if not probe_write:
+        print("Lecture seule (sûr). Ajoutez --probe-write pour tester aussi l'écriture.")
+    print("Note : le mode d'appairage exact (Just Works / Passkey, Legacy / Secure "
+          "Connections) vit dans SMP, hors de portée de bleak/bluepy — btmon ou un sniffer.")
+
+
+def _json_probe(res, show_values):
+    if res is None:
+        return None
+    if res.get("skipped"):
+        return {"tested": False, "reason": res["skipped"]}
+    out = {"ok": res["ok"]}
+    if res["ok"]:
+        out["length"] = len(res.get("value", b""))
+        if show_values and "value" in res:
+            out["value_hex"] = res["value"].hex()
+    else:
+        out["att_code"] = res["code"]
+        out["att_name"] = res["name"]
+        out["category"] = res["category"]
+    return out
+
+
+async def run_command(client, args, handle, uuid):
+    if args.command == "info":
+        await show_info(client, show_all=args.all, show_desc=args.desc, compact=args.compact)
+    elif args.command == "read":
+        await read_char(client, handle, uuid, count=args.count)
+    elif args.command == "write":
+        await write_char(client, handle, uuid, args.data, hex_data=args.hex_data,
+                         listen=args.listen, no_response=args.no_response, duration=args.timeout)
+    elif args.command == "listen":
+        await listen(client, handle, uuid, duration=args.timeout)
+    elif args.command == "brute":
+        await brute(client, handle, uuid, rng=args.range, width=args.bytes,
+                    wordlist=args.wordlist, hex_data=args.hex_data, check=args.check,
+                    match=args.match, no_response=args.no_response, delay=args.delay,
+                    stop=args.stop, quiet=args.quiet)
+    elif args.command == "audit":
+        await audit(client, handles=args.handles, uuids=args.uuid,
+                    probe_write=args.probe_write or args.probe_write_all,
+                    probe_write_all=args.probe_write_all, probe_data=args.probe_data,
+                    show_values=args.values, as_json=args.json)
+
+
+async def stop_notify_quietly(client, char):
+    """Se désabonner (nécessaire en mode shell pour pouvoir se réabonner)."""
+    if client.is_connected:
+        try:
+            await client.stop_notify(char)
+        except Exception:
+            pass
+
+
+# ------------------------------------------------------------------ shell
+
+class ShellArgError(Exception):
+    pass
+
+
+class ShellParser(argparse.ArgumentParser):
+    """argparse qui lève une exception au lieu de quitter le programme."""
+
+    def error(self, message):
+        raise ShellArgError(message)
+
+    def exit(self, status=0, message=None):
+        if message:
+            print(message, end="")
+        raise ShellArgError("")
+
+
+SHELL_HELP = """\
+Commandes (même syntaxe que l'outil, sans l'adresse MAC) :
+  info [-c] [--desc] [--all]
+  read <handle> | --hex H | --uuid U [-n N]
+  write <handle> -d DATA [--hex-data] [--no-response] [--listen] [-t SECONDES]
+  listen <handle> [-t SECONDES]
+  brute <handle> [-r A-B] [-b N] [-w FICHIER] [--check H] [--match REGEX] [--stop] [-q]
+  audit [handles...] [--probe-write] [--probe-write-all] [--probe-data D] [--values] [--json]
+  mtu                 MTU négociée
+  help                cette aide (ou <commande> -h)
+  quit / exit         se déconnecter et quitter
+En mode shell, l'écoute dure 10 s par défaut (-t pour changer)."""
+
+
+def build_shell_parser():
+    parser = ShellParser(prog="", add_help=False)
+    sub = parser.add_subparsers(dest="command", required=True, parser_class=ShellParser)
+    add_info_args(sub.add_parser("info", prog="info"))
+    read_p = sub.add_parser("read", prog="read")
+    add_target(read_p)
+    add_read_args(read_p)
+    write_p = sub.add_parser("write", prog="write")
+    add_target(write_p)
+    add_write_args(write_p, default_timeout=10)
+    listen_p = sub.add_parser("listen", prog="listen")
+    add_target(listen_p)
+    listen_p.add_argument("-t", "--timeout", type=float, default=10, help="Durée d'écoute en s")
+    brute_p = sub.add_parser("brute", prog="brute")
+    add_target(brute_p)
+    add_brute_args(brute_p)
+    add_audit_args(sub.add_parser("audit", prog="audit"))
+    return parser
+
+
+async def shell(client, mac):
+    parser = build_shell_parser()
+    print(f"Connecté à {mac} (MTU {client.mtu_size}). Tapez 'help' pour l'aide, 'quit' pour sortir.")
+    while True:
+        if not client.is_connected:
+            print("[ERREUR] Connexion perdue.")
+            return
+        try:
+            line = await asyncio.to_thread(input, f"[{mac}]> ")
+        except EOFError:
+            print()
+            return
+        try:
+            words = shlex.split(line, posix=not IS_WINDOWS)
+            if IS_WINDOWS:  # shlex non-posix garde les guillemets
+                words = [w[1:-1] if len(w) > 1 and w[0] == w[-1] and w[0] in "\"'" else w
+                         for w in words]
+        except ValueError as e:
+            print(f"[ERREUR] {e}")
+            continue
+        if not words:
+            continue
+        cmd = words[0].lower()
+        if cmd in ("quit", "exit", "q"):
+            return
+        if cmd in ("help", "?", "h"):
+            print(SHELL_HELP)
+            continue
+        if cmd == "mtu":
+            print(f"MTU : {client.mtu_size}")
+            continue
+        try:
+            args = parser.parse_args(words)
+        except ShellArgError as e:
+            if str(e):
+                print(f"[ERREUR] {e}  (tapez 'help')")
+            continue
+        handle = args.hex_handle if getattr(args, "hex_handle", None) is not None \
+            else getattr(args, "handle", None)
+        uuid = getattr(args, "uuid", None)
+        if args.command not in ("info", "audit") and handle is None and uuid is None:
+            print("[ERREUR] Indiquez un handle (positionnel ou --hex) ou --uuid.")
+            continue
+        try:
+            await run_command(client, args, handle, uuid)
+        except BLE_ERRORS + (ValueError, OSError, TimeoutError) as e:
+            print(f"[ERREUR] {e}")
+
+
+# -------------------------------------------------------------------- main
+
+def add_target(p):
+    p.add_argument("handle", nargs="?", type=parse_handle, help="Handle en hex (ex : 0x2a)")
+    p.add_argument("--hex", dest="hex_handle", type=parse_handle, help="Handle en hex (ex : 0x2a ou 2a)")
+    p.add_argument("--uuid", help="UUID de la caractéristique")
+
+
+def add_info_args(p):
+    p.add_argument("--all", action="store_true", help="Afficher les UUID complets")
+    p.add_argument("--desc", action="store_true", help="Afficher aussi les descripteurs")
+    p.add_argument("-c", "--compact", action="store_true",
+                   help="Tableau compact, sans ligne entre les caractéristiques")
+
+
+def positive_int(value: str) -> int:
+    n = int(value, 0)
+    if n < 1:
+        raise argparse.ArgumentTypeError(f"doit être >= 1 : {value}")
+    return n
+
+
+def add_read_args(p):
+    p.add_argument("-n", "--count", type=positive_int, default=1,
+                   help="Lire N fois sur la même connexion et afficher chaque changement de valeur")
+
+
+def add_write_args(p, default_timeout=0):
+    p.add_argument("-d", "--data", required=True, help="Donnée à écrire (utf-8 par défaut)")
+    p.add_argument("--hex-data", action="store_true", help="La donnée est en hex (ex : 07 ou c9)")
+    p.add_argument("--listen", action="store_true", help="Écouter les notifications après l'écriture")
+    p.add_argument("--no-response", action="store_true", help="Write without response")
+    p.add_argument("-t", "--timeout", type=float, default=default_timeout,
+                   help=f"Durée d'écoute en s (0 = infini, défaut : {default_timeout:g})")
+
+
+def add_brute_args(p):
+    p.add_argument("-r", "--range", type=parse_range, default=(0, 255),
+                   help="Plage de valeurs entières, bornes incluses (défaut : 0-255 ; ex : 0x00-0xff)")
+    p.add_argument("-b", "--bytes", type=int, default=1, help="Taille de chaque valeur en octets, big-endian (défaut : 1)")
+    p.add_argument("-w", "--wordlist", help="Fichier : une valeur par ligne (remplace --range)")
+    p.add_argument("--hex-data", action="store_true", help="Les lignes de la wordlist sont en hex")
+    p.add_argument("--check", type=parse_handle, help="Handle à relire après chaque écriture (défaut : la cible)")
+    p.add_argument("--match", help="Marquer d'un ✅ les réponses qui matchent cette regex")
+    p.add_argument("--stop", action="store_true",
+                   help="S'arrêter au premier changement (ou au premier match avec --match)")
+    p.add_argument("-q", "--quiet", action="store_true",
+                   help="N'afficher que les essais dont la réponse change (le résumé reste complet)")
+    p.add_argument("--no-response", action="store_true", help="Write without response")
+    p.add_argument("--delay", type=float, default=0.0, help="Pause en s entre écriture et relecture (défaut : 0)")
+
+
+def add_audit_args(p):
+    p.add_argument("handles", nargs="*", type=parse_handle,
+                   help="Handles à auditer (défaut : toutes les caractéristiques)")
+    p.add_argument("--uuid", action="append", help="UUID à auditer (répétable)")
+    p.add_argument("--probe-write", action="store_true",
+                   help="Tester aussi l'écriture (réécrit la valeur lue ; exige des handles explicites)")
+    p.add_argument("--probe-write-all", action="store_true",
+                   help="Forcer le test d'écriture sur TOUTES les caractéristiques (dangereux)")
+    p.add_argument("--probe-data", help="Donnée à écrire pour le test d'écriture (utf-8)")
+    p.add_argument("--values", action="store_true", help="Afficher les valeurs lues (sinon, seulement l'accès)")
+    p.add_argument("--json", action="store_true", help="Sortie JSON (pour un rapport)")
+
+
+def build_parser():
+    parser = argparse.ArgumentParser(description="Outils BLE (bleak par défaut, bluepy en option sous Linux)")
+    parser.add_argument("--backend", choices=BACKENDS, default="bleak",
+                        help="Pile BLE : bleak (défaut, toutes plateformes) ou bluepy (Linux uniquement)")
+    parser.add_argument("--spoof-mac", help="Changer temporairement l'adresse MAC Bluetooth (Linux uniquement)")
+    parser.add_argument("--iface", default="0", help="Interface Bluetooth Linux : 0, hci0 ou /dev/hci0 (défaut : 0)")
+    parser.add_argument("--mtu", type=int, help="MTU souhaitée (réglée avec bluepy ; avec bleak, seule la MTU négociée est affichée)")
+    parser.add_argument("--no-cache", action="store_true", help="Windows : ignorer le cache GATT")
+    parser.add_argument("--connect-timeout", type=float, default=20, help="Timeout de connexion (défaut : 20s)")
+
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    scan_p = sub.add_parser("recon", help="Scanner les périphériques BLE")
+    scan_p.add_argument("mac", nargs="?", default=None, help="Adresse du périphérique à détailler (optionnel)")
+    scan_p.add_argument("-t", "--timeout", type=float, default=10)
+    scan_p.add_argument("-u", "--hide-unknown", action="store_true")
+    scan_p.add_argument("--full", action="store_true", help="Afficher toutes les colonnes")
+
+    info_p = sub.add_parser("info", help="Afficher les services et caractéristiques")
+    info_p.add_argument("mac")
+    add_info_args(info_p)
+
+    read_p = sub.add_parser("read", help="Lire une caractéristique ou un descripteur")
+    read_p.add_argument("mac")
+    add_target(read_p)
+    add_read_args(read_p)
+
+    write_p = sub.add_parser("write", help="Écrire sur une caractéristique ou un descripteur")
+    write_p.add_argument("mac")
+    add_target(write_p)
+    add_write_args(write_p)
+
+    listen_p = sub.add_parser("listen", help="Écouter les notifications/indications")
+    listen_p.add_argument("mac")
+    add_target(listen_p)
+    listen_p.add_argument("-t", "--timeout", type=float, default=0, help="Durée d'écoute en s (0 = infini)")
+
+    brute_p = sub.add_parser("brute", help="Essayer une plage de valeurs (ou une wordlist) sur une seule connexion")
+    brute_p.add_argument("mac")
+    add_target(brute_p)
+    add_brute_args(brute_p)
+
+    audit_p = sub.add_parser("audit", help="Auditer l'accès réel aux caractéristiques (codes ATT, clair vs protégé)")
+    audit_p.add_argument("mac")
+    add_audit_args(audit_p)
+
+    shell_p = sub.add_parser("shell", help="Session interactive : une seule connexion pour plusieurs commandes")
+    shell_p.add_argument("mac")
+    return parser
+
+
+def normalize_iface(iface):
+    m = re.fullmatch(r"(?:/dev/)?(?:hci)?(\d+)", iface)
+    if not m:
+        print("[ERROR] (--iface) Format invalide. Utilisez 0, hci0 ou /dev/hci0.")
+        sys.exit(1)
+    return m.group(1)
+
+
+async def main(args):
+    adapter_kw = {"bluez": {"adapter": f"hci{args.iface}"}} if IS_LINUX else {}
+
+    if args.command == "recon":
+        await scan_ble(args.mac, args.timeout, args.hide_unknown, args.full, adapter_kw,
+                       backend=args.backend, iface=args.iface)
+        return
+
+    handle = getattr(args, "hex_handle", None)
+    if handle is None:
+        handle = getattr(args, "handle", None)
+    uuid = getattr(args, "uuid", None)
+    if args.command not in ("info", "shell", "audit") and handle is None and uuid is None:
+        print("[ERROR] Indiquez un handle (positionnel ou --hex) ou --uuid.")
+        sys.exit(1)
+
+    if args.backend == "bluepy":
+        client = load_bluepy().BluepyClient(args.mac, iface=int(args.iface),
+                                            timeout=args.connect_timeout, mtu=args.mtu)
+    else:
+        client_kw = dict(adapter_kw)
+        if IS_WINDOWS and args.no_cache:
+            client_kw["winrt"] = {"use_cached_services": False}
+        client = BleakClient(args.mac, timeout=args.connect_timeout, **client_kw)
+
+    async with client:
+        if args.mtu is not None:
+            if args.mtu == client.mtu_size:
+                print(f"[INFO] MTU : {client.mtu_size}")
+            elif args.backend == "bluepy":
+                print(f"[ATTENTION] MTU demandée {args.mtu}, acceptée par l'appareil : {client.mtu_size}")
+            else:
+                print(f"[ATTENTION] bleak ne permet pas de choisir la MTU : demandée {args.mtu}, "
+                      f"négociée {client.mtu_size} (sous Linux : --backend bluepy).")
+
+        if args.command == "shell":
+            await shell(client, args.mac)
+        else:
+            await run_command(client, args, handle, uuid)
+
+if __name__ == "__main__":
+    sys.stdout.reconfigure(errors="replace")
+    args = build_parser().parse_args()
+    args.iface = normalize_iface(args.iface)
+
+    if args.backend == "bluepy" and not IS_LINUX:
+        print("[ERROR] --backend bluepy n'est disponible que sous Linux (bleak est utilisé ailleurs).")
+        sys.exit(1)
+    if args.backend == "bleak" and not HAVE_BLEAK:
+        print("[ERROR] bleak n'est pas installé : pip install bleak"
+              + (" (ou --backend bluepy)" if IS_LINUX else ""))
+        sys.exit(1)
+
+    for label, mac in (("mac", getattr(args, "mac", None)), ("--spoof-mac", args.spoof_mac)):
+        if mac is not None and not MAC_RE.match(mac):
+            print(f"[ERROR] ({label}) Format de MAC invalide. Utilisez XX:XX:XX:XX:XX:XX.")
+            sys.exit(1)
+
+    real_mac = None
+    if args.spoof_mac:
+        if not IS_LINUX:
+            print("[ERROR] --spoof-mac n'est possible que sous Linux (btmgmt).")
+            sys.exit(1)
+        real_mac = get_current_mac(args.iface)
+        print(f"MAC actuelle : {real_mac}")
+        set_mac(args.iface, args.spoof_mac.upper())
+        print(f"→ MAC spoofée : {args.spoof_mac.upper()}")
+
+    try:
+        asyncio.run(main(args))
+    except KeyboardInterrupt:
+        print("\nArrêté par l'utilisateur.")
+    except BLE_ERRORS + (TimeoutError, OSError) as e:
+        print(f"Erreur : {e}")
+        sys.exit(1)
+    finally:
+        if real_mac:
+            set_mac(args.iface, real_mac)
+            print(f"→ MAC restaurée : {real_mac}")
