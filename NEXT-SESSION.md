@@ -51,17 +51,21 @@ Vue d'ensemble détaillée (toutes les dimensions, priorités) :
       sniffer radio) et parse les PDU SMP → méthode (Just Works / Passkey /
       Numeric Comparison), LE Secure Connections vs Legacy, taille de clé,
       bonding, IO capabilities. Helpers : `_parse_smp_text`, `_smp_method`,
-      `_smp_summary`, `_capture_smp`, `_btmon_capture_cmd`. Clé JSON
-      `appairage.smp`. `doctor` signale btmon. **Linux uniquement.**
-      ⚠️ **Lancer SANS sudo** : l'outil n'élève que btmon (via `sudo -v` puis
-      `sudo -n btmon`), le reste tourne sous l'utilisateur (sinon `sudo python`
-      casse l'import bleak du site `~/.local` — piège rencontré 2026-12-01).
-      **Pas validé bout-en-bout** : la session Claude n'a pas de tty pour le mdp
-      sudo, et la cible CTF refuse l'appairage → aucun échange SMP. Le **parser
-      est unit-testé** (SC Just Works, Legacy Passkey, SC Numeric Comp, échec) ;
-      l'**élévation sudo + dégradation** sont validées sur matériel. **À refaire**
-      dans un vrai terminal : `python3 ble_tools.py audit appairage --smp <mac>`
-      sur un appareil qui impose réellement SMP, pour valider le parse réel.
+      `_smp_summary`, `_capture_smp`. Clé JSON `appairage.smp`. `doctor` signale
+      btmon. **Linux uniquement.**
+      ⚠️ **Lancer toute la commande en `sudo`** (btmon exige root). Piège
+      rencontré 2026-12-01 : `sudo python` casse l'import bleak du site
+      `~/.local` → corrigé par `_add_sudo_user_site()` (en tête de fichier), qui
+      rajoute le site-packages de `SUDO_USER` au path quand euid==0. (On a
+      d'abord tenté « n'élever que btmon » via sudo enfant : abandonné — un btmon
+      root ne peut pas être arrêté proprement par un outil non-root, et le cache
+      sudo n'est pas fiable entre deux appels.)
+      **Pas validé bout-en-bout** : la session Claude n'a pas de tty/mdp sudo, et
+      la cible CTF refuse l'appairage → aucun échange SMP. Le **parser est
+      unit-testé** (SC Just Works, Legacy Passkey, SC Numeric Comp, échec) ; le
+      **path-fix sudo + message pas-root** sont validés. **À refaire** dans un
+      vrai terminal : `sudo python3 ble_tools.py audit appairage <mac> --smp` sur
+      un appareil qui impose réellement SMP, pour valider le parse réel.
 - [x] **Audit au niveau descripteur** (fait 2026-12-01) : `audit gatt --descripteurs`
       énumère et lit (lecture seule) les descripteurs de chaque caractéristique et
       décode CCCD (0x2902), User Description (0x2901), Presentation Format (0x2904),

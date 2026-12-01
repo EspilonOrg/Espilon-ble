@@ -535,7 +535,7 @@ python ble_tools.py audit gatt AC:EB:E6:DA:26:8A        (connexion + lecture des
 python ble_tools.py audit gatt AC:EB:E6:DA:26:8A --descripteurs   (+ descripteurs : CCCD, user desc, presentation format…)
 python ble_tools.py audit gatt AC:EB:E6:DA:26:8A 0x29 0x2b   (seulement ces handles)
 python ble_tools.py audit appairage AC:EB:E6:DA:26:8A   (audit → appairage SMP → ré-audit)
-python ble_tools.py audit appairage AC:EB:E6:DA:26:8A --smp   (+ capture SMP via btmon : méthode, SC/Legacy, taille de clé ; sudo demandé pour btmon seul)
+sudo python ble_tools.py audit appairage AC:EB:E6:DA:26:8A --smp   (+ capture SMP via btmon : méthode, SC/Legacy, taille de clé ; btmon exige root)
 python ble_tools.py audit ecriture AC:EB:E6:DA:26:8A 0x2b --probe-data test   (probe d'écriture, handles obligatoires)
 python ble_tools.py audit passif,gatt AC:EB:E6:DA:26:8A (plusieurs niveaux d'un coup)
 python ble_tools.py audit tout AC:EB:E6:DA:26:8A        (passif + actif + gatt + appairage ; écriture reste explicite)
@@ -619,17 +619,17 @@ PDU SMP :
   IO capabilities       : initiateur=DisplayYesNo, répondeur=DisplayYesNo
 ```
 
-`btmon` ouvre la socket *monitor* du noyau et exige **root** — mais **lance la
-commande *sans* `sudo`** : l'outil n'élève **que btmon** (via `sudo`, qui peut
-demander ton mot de passe une fois), pendant que le reste tourne sous ton
-utilisateur, là où `bleak` est installé. (Lancer tout l'outil en `sudo` casserait
-l'import de `bleak` s'il est dans ton site-utilisateur `~/.local`.) Sous
-**Linux** uniquement. Si btmon manque, que sudo est refusé ou que les droits
-sont insuffisants, l'appairage se poursuit normalement et l'outil le signale
-(pas de capture SMP). En JSON, le résultat apparaît sous `appairage.smp`. Un
-**sniffer radio** (nRF52840 / Sniffle) ne reste nécessaire que pour observer
-l'appairage *d'autres* appareils, pas le vôtre. Le type d'adresse (public /
-aléatoire), lui, est déjà donné par [`recon`](#recon--scanner).
+`btmon` ouvre la socket *monitor* du noyau et exige **root** : **lance toute la
+commande avec `sudo`** (`sudo python3 ble_tools.py audit appairage <mac> --smp`),
+sous **Linux**. Si `bleak` est installé en `--user` (`~/.local`), pas de
+panique : l'outil rajoute automatiquement ton site-packages au path quand il
+tourne sous sudo (via `SUDO_USER`), donc `bleak` reste trouvé. Si btmon manque
+ou que la commande n'est pas lancée en root, l'appairage se poursuit normalement
+et l'outil le signale (pas de capture SMP). En JSON, le résultat apparaît sous
+`appairage.smp`. Un **sniffer radio** (nRF52840 / Sniffle) ne reste nécessaire
+que pour observer l'appairage *d'autres* appareils, pas le vôtre. Le type
+d'adresse (public / aléatoire), lui, est déjà donné par
+[`recon`](#recon--scanner).
 
 ---
 

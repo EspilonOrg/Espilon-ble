@@ -83,11 +83,12 @@ Cible de référence : BLE CTF ESP32 — MAC `AC:EB:E6:DA:26:8A`, nom `BLECTF_26
 - [x] `python ble_tools.py unpair AC:EB:E6:DA:26:8A` → revient à l'état non appairé
       *(validé 2026-12-01 ; corrige un crash `AssertionError` bleak : unpair ne
       doit pas ouvrir de connexion, et « device not found » = rien à dés-appairer)*
-- [ ] `python ble_tools.py audit appairage <mac> --smp` (SANS sudo : l'outil
-      élève btmon lui-même, mot de passe demandé une fois) → section « SMP
-      (btmon) » avec méthode / SC-vs-Legacy / taille de clé. **À faire sur un
-      appareil qui impose SMP** (la cible CTF refuse l'appairage → rien à
-      capturer). Parser unit-testé ; élévation sudo + dégradation validées.
+- [ ] `sudo python ble_tools.py audit appairage <mac> --smp` → section « SMP
+      (btmon) » avec méthode / SC-vs-Legacy / taille de clé. btmon exige root ;
+      l'outil rajoute le site-packages --user au path (SUDO_USER) pour retrouver
+      bleak sous sudo. **À faire sur un appareil qui impose SMP** (la cible CTF
+      refuse l'appairage → rien à capturer). Parser unit-testé ; path-fix +
+      message pas-root validés.
 - [ ] `python ble_tools.py audit appairage --backend bluepy AC:EB:E6:DA:26:8A`
       → **refus enrichi** (recette `bluetoothctl`), pas de crash
 

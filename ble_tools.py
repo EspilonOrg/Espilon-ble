@@ -40,6 +40,27 @@ warnings.filterwarnings("ignore", message="Using default MTU value")
 import tabulate as tabulate_module
 from tabulate import tabulate
 
+
+def _add_sudo_user_site():
+    """Sous `sudo`, root ne voit pas le site-packages --user de l'utilisateur
+    d'origine (où bleak est souvent installé) : on l'ajoute au path. Permet de
+    lancer tout l'outil en sudo (requis pour btmon --smp) sans « bleak absent »."""
+    su = os.environ.get("SUDO_USER")
+    if not su or not hasattr(os, "geteuid") or os.geteuid() != 0:
+        return
+    try:
+        import pwd
+        home = pwd.getpwnam(su).pw_dir
+    except (KeyError, ImportError):
+        home = os.path.expanduser(f"~{su}")
+    ver = f"python{sys.version_info.major}.{sys.version_info.minor}"
+    usp = os.path.join(home, ".local", "lib", ver, "site-packages")
+    if os.path.isdir(usp) and usp not in sys.path:
+        sys.path.insert(0, usp)
+
+
+_add_sudo_user_site()
+
 try:
     from bleak import BleakClient, BleakScanner
     from bleak.exc import BleakError
@@ -1272,47 +1293,28 @@ def _smp_summary(parsed):
     return lines
 
 
-def _btmon_capture_cmd(iface, cap):
-    """Commande de capture btmon, élevée via sudo si on n'est pas déjà root.
-    Renvoie (cmd, None) prête à lancer, ou (None, raison) si impossible.
-    Pré-authentifie sudo (prompt une fois) pour que btmon démarre sans retard —
-    sinon il capturerait trop tard pour voir l'échange SMP."""
-    base = ["btmon", "-i", f"hci{iface}", "-w", cap]
-    if os.geteuid() == 0:
-        return base, None  # déjà root (ex. tool lancé en sudo) : btmon direct
-    if not shutil.which("sudo"):
-        return None, "btmon exige root et sudo est absent"
-    print("[INFO] --smp : btmon a besoin de root ; sudo peut demander ton mot de passe…")
-    try:
-        if subprocess.run(["sudo", "-v"]).returncode != 0:
-            return None, "sudo refusé"
-    except OSError as e:
-        return None, f"sudo indisponible ({e})"
-    return ["sudo", "-n", *base], None
-
-
 async def _capture_smp(iface, pair_coro):
     """Lance btmon pendant l'appairage (pair_coro) et parse les PDU SMP capturés
-    localement — pas de sniffer radio. N'élève que btmon (sudo), le reste de
-    l'outil tourne sous l'utilisateur (bleak reste accessible). Renvoie le dict
-    parsé, ou None. `pair_coro` est toujours awaité exactement une fois."""
+    localement — pas de sniffer radio. btmon exige root : lancer tout l'outil en
+    `sudo` (le site-packages --user est rajouté au path pour retrouver bleak).
+    Renvoie le dict parsé, ou None. `pair_coro` est awaité exactement une fois."""
     if not shutil.which("btmon"):
         print("[INFO] --smp : btmon introuvable (paquet 'bluez'). Appairage sans capture SMP.")
         await pair_coro
         return None
-    fd, cap = tempfile.mkstemp(prefix="ble_smp_", suffix=".btsnoop")
-    os.close(fd)
-    cmd, why = _btmon_capture_cmd(iface, cap)
-    if cmd is None:
-        print(f"[INFO] --smp : {why}. Appairage sans capture SMP.")
-        with contextlib.suppress(OSError):
-            os.unlink(cap)
+    if hasattr(os, "geteuid") and os.geteuid() != 0:
+        print("[INFO] --smp : btmon exige root. Relance la commande avec sudo "
+              "(ex. « sudo python3 ble_tools.py audit appairage <mac> --smp »). "
+              "Appairage sans capture SMP.")
         await pair_coro
         return None
+    fd, cap = tempfile.mkstemp(prefix="ble_smp_", suffix=".btsnoop")
+    os.close(fd)
     proc = None
     try:
         try:
-            proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+            proc = subprocess.Popen(["btmon", "-i", f"hci{iface}", "-w", cap],
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
         except OSError as e:
             print(f"[INFO] --smp : lancement de btmon impossible ({e}). Sans capture SMP.")
             await pair_coro
@@ -2040,7 +2042,7 @@ def add_audit_args(p):
     p.add_argument("--smp", action="store_true",
                    help="Niveau 'appairage' : capturer le SMP via btmon (méthode, "
                         "LE Secure Connections vs Legacy, taille de clé). Linux ; "
-                        "lance la commande SANS sudo — l'outil élève btmon lui-même.")
+                        "lance toute la commande avec sudo (btmon exige root).")
     p.add_argument("--json", action="store_true", help="Sortie JSON (niveaux gatt/appairage/ecriture)")
 
 
