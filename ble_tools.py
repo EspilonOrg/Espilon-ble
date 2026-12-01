@@ -780,8 +780,18 @@ async def audit(client, handles=None, uuids=None, probe_write=False, probe_data=
               "(ex. audit <mac> 0x2b --probe-write), ou --probe-write-all pour forcer.")
         return
     if do_pair and backend == "bluepy":
-        print("[INFO] audit --pair nécessite le backend bleak : l'appairage n'est pas géré "
-              "par bluepy. Faites un audit simple, puis 'bluetoothctl' pour l'appairage.")
+        print("[INFO] audit --pair n'est pas disponible avec --backend bluepy : bluepy n'a pas "
+              "d'API d'appairage (SMP est géré par bluetoothd, pas exposé par bluepy).")
+        print("        Sous Linux, deux options :")
+        print("          • rester sur bleak (défaut) : il gère l'appairage nativement —")
+        print("            retirez simplement '--backend bluepy'.")
+        print("          • faire l'appairage à la main avec bluetoothctl, puis ré-auditer :")
+        print("              audit <mac>                    (avant : accès en clair)")
+        print("              bluetoothctl pair <mac>        (appairage ; agent requis si Passkey)")
+        print("              audit <mac>                    (après : ce que le lien chiffré ouvre)")
+        print("              bluetoothctl remove <mac>      (revenir à l'état non appairé)")
+        print("        BlueZ garde le bonding au niveau du démon : la prochaine connexion bluepy "
+              "profite du lien chiffré. (bluetoothctl est interactif hors Just Works.)")
         return
 
     chars = _resolve_audit_chars(client, handles, uuids, as_json)
