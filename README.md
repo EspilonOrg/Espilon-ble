@@ -716,8 +716,8 @@ Commandes propres au shell :
 
 `report` enchaîne en une commande : **pré-scan advertising** → **structure
 GATT** (services, caractéristiques, descripteurs) → **audit d'accès** (lecture
-réelle vs annoncée, codes ATT). Il produit un document **Markdown** (défaut) ou
-**JSON**, idéal comme empreinte d'un appareil ou base de comparaison.
+réelle vs annoncée, codes ATT). Il produit un document **Markdown** (défaut),
+**JSON** ou **HTML**, idéal comme empreinte d'un appareil ou base de comparaison.
 
 **Lecture seule** : il n'écrit jamais sur l'appareil, n'appaire pas, et
 **n'inclut aucune valeur lue par défaut** (seulement la longueur et le verdict
@@ -727,6 +727,7 @@ d'accès) — donc pas de spoiler sur un CTF.
 python ble_tools.py report AC:EB:E6:DA:26:8A                 # Markdown sur la sortie standard
 python ble_tools.py report AC:EB:E6:DA:26:8A -o device.md    # écrit dans un fichier
 python ble_tools.py report AC:EB:E6:DA:26:8A --json -o d.json # format JSON
+python ble_tools.py report AC:EB:E6:DA:26:8A --format html -o d.html  # page HTML autonome
 python ble_tools.py report AC:EB:E6:DA:26:8A --no-scan        # sans pré-scan (plus rapide)
 python ble_tools.py report AC:EB:E6:DA:26:8A --json -o base.json  # 1. baseline
 python ble_tools.py report AC:EB:E6:DA:26:8A --diff base.json     # 2. quoi a changé ?
@@ -734,7 +735,7 @@ python ble_tools.py report AC:EB:E6:DA:26:8A --diff base.json     # 2. quoi a ch
 
 | Option | Rôle |
 |---|---|
-| `--format md\|json` | Format de sortie (`--json` = raccourci pour `--format json`) |
+| `--format md\|json\|html` | Format de sortie (`--json` = raccourci pour `--format json`) |
 | `-o, --output <fichier>` | Écrire dans un fichier au lieu de la sortie standard |
 | `-t, --timeout <s>` | Durée du pré-scan advertising (défaut : 8 s) |
 | `--no-scan` | Sauter le pré-scan (pas de section advertising) |
@@ -744,6 +745,11 @@ python ble_tools.py report AC:EB:E6:DA:26:8A --diff base.json     # 2. quoi a ch
 Le JSON contient `target` (advertising), `gatt.services[]`, `audit[]` (mêmes
 enregistrements que `audit --json`) et `summary` — directement exploitable pour
 un diff ou un rapport. Les valeurs ne sont présentes **que** si `--values`.
+
+Le **HTML** (`--format html`) est une page **autonome** (CSS inline, thème
+clair/sombre automatique) reprenant les mêmes sections, enrichies : type
+d'adresse classifié, UUIDs groupés par largeur (16/32/128 bits) et verdicts
+d'accès colorés. Pratique à ouvrir dans un navigateur ou à partager.
 
 **`--diff` (régression / avant-après).** Un `report --json -o base.json` sert de
 **baseline** ; plus tard, `report --diff base.json <mac>` rejoue l'analyse et

@@ -22,6 +22,7 @@ descripteur, on cherche la caractéristique dont la valeur est à ce handle.
 import argparse
 import asyncio
 import contextlib
+import html
 import json
 import os
 import re
@@ -1617,6 +1618,123 @@ def _report_markdown(rep):
     return "\n".join(out)
 
 
+_REPORT_CSS = """
+:root{--bg:#fff;--fg:#1a1a1a;--muted:#666;--border:#e4e4e7;--card:#f7f7f8;
+--head:#f0f0f2;--open:#b45309;--open-bg:#fef3c7;--secure:#15803d;--secure-bg:#dcfce7;
+--accent:#2563eb}
+@media(prefers-color-scheme:dark){:root{--bg:#0f1115;--fg:#e8e8ea;--muted:#9aa0a6;
+--border:#2a2d33;--card:#171a1f;--head:#1d2026;--open:#fbbf24;--open-bg:#3a2e0a;
+--secure:#4ade80;--secure-bg:#0f2a16;--accent:#60a5fa}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);
+font:15px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;padding:24px 16px}
+main{max-width:1000px;margin:0 auto}h1{font-size:1.6rem;margin:0 0 .2rem}
+h2{font-size:1.2rem;margin:2rem 0 .6rem;padding-bottom:.3rem;border-bottom:1px solid var(--border)}
+h3{font-size:1rem;margin:1.2rem 0 .3rem}.sub{color:var(--muted);font-size:.85rem;margin:0 0 1rem}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.85em;
+background:var(--card);padding:.1em .35em;border-radius:4px}
+.badges{display:flex;flex-wrap:wrap;gap:8px;margin:1rem 0}
+.badge{background:var(--card);border:1px solid var(--border);border-radius:8px;
+padding:.4rem .7rem;font-size:.85rem}.badge b{font-size:1.1rem;display:block}
+table{border-collapse:collapse;width:100%;margin:.4rem 0 1rem;font-size:.88rem}
+th,td{text-align:left;padding:.45rem .6rem;border-bottom:1px solid var(--border);
+vertical-align:top}th{background:var(--head);font-weight:600;white-space:nowrap}
+td code{white-space:nowrap}tr:last-child td{border-bottom:none}
+.dl{display:grid;grid-template-columns:max-content 1fr;gap:.35rem 1.2rem;margin:.4rem 0 1rem}
+.dl dt{color:var(--muted)}.dl dd{margin:0}
+.sev-open{color:var(--open);font-weight:600}.sev-secure{color:var(--secure);font-weight:600}
+.sev-none{color:var(--muted)}.pill{display:inline-block;border-radius:6px;padding:.05em .4em;
+font-size:.8rem}.pill-open{background:var(--open-bg);color:var(--open)}
+.pill-secure{background:var(--secure-bg);color:var(--secure)}
+footer{margin-top:2rem;color:var(--muted);font-size:.8rem;border-top:1px solid var(--border);padding-top:.8rem}
+"""
+
+
+def _report_html(rep):
+    """Rapport autonome en HTML (CSS inline, thème clair/sombre). Reprend les
+    mêmes sections que le Markdown, enrichi (type d'adresse classifié, UUIDs par
+    largeur) et avec un code couleur sur les verdicts d'accès."""
+    esc = html.escape
+    t, s = rep["target"], rep["summary"]
+    title = f"{t['name'] or '<inconnu>'} ({t['mac']})"
+    p = [f"<!doctype html><html lang=fr><head><meta charset=utf-8>",
+         "<meta name=viewport content='width=device-width,initial-scale=1'>",
+         f"<title>Rapport BLE — {esc(title)}</title><style>{_REPORT_CSS}</style></head><body><main>",
+         f"<h1>Rapport BLE — {esc(t['name'] or '<inconnu>')}</h1>",
+         f"<p class=sub><code>{esc(t['mac'])}</code> · généré le {esc(rep['generated_at'])} "
+         f"par {esc(rep['tool'])}</p>"]
+
+    # Badges de résumé
+    p.append("<div class=badges>")
+    p.append(f"<div class=badge><b>{s['services']}</b>services</div>")
+    p.append(f"<div class=badge><b>{s['characteristics']}</b>caractéristiques</div>")
+    p.append(f"<div class=badge><b class=sev-open>{s['open']}</b>en clair ⚠️</div>")
+    p.append(f"<div class=badge><b class=sev-secure>{s['secure']}</b>protégées 🔒</div>")
+    p.append(f"<div class=badge><b>{s['mtu'] if s['mtu'] is not None else '?'}</b>MTU</div>")
+    p.append("</div>")
+
+    # Appareil (advertising)
+    p.append("<h2>Appareil (advertising)</h2><div class=dl>")
+
+    def dl(k, v):
+        p.append(f"<dt>{esc(k)}</dt><dd>{v}</dd>")
+
+    dl("Nom", esc(t["name"] or "—"))
+    dl("Type d'adresse", esc(classify_address(t["mac"], t["addr_type"])))
+    dl("Connectable", "—" if t["connectable"] is None else esc(str(t["connectable"])))
+    dl("RSSI", "—" if t["rssi"] is None else f"{t['rssi']} dBm")
+    dl("TX power", "—" if t["tx_power"] is None else f"{esc(str(t['tx_power']))} dBm")
+    dl("Flags", esc(", ".join(t["flags"])) if t["flags"] else "—")
+    uuid_groups = []
+    by_w = {16: [], 32: [], 128: []}
+    for w, lab in categorize_uuids(t["service_uuids"]):
+        by_w[w].append(lab)
+    for w in (16, 32, 128):
+        if by_w[w]:
+            uuid_groups.append(f"{w} bits : " + ", ".join(esc(x) for x in by_w[w]))
+    dl("Services (adv)", "<br>".join(uuid_groups) or "—")
+    for cid, hexd in t["manufacturer_data"].items():
+        dl(f"Manufacturer {esc(cid)} ({esc(company_name(int(cid, 16)))})", f"<code>{esc(hexd)}</code>")
+    for u, hexd in t["service_data"].items():
+        dl(f"Service data {esc(u)}", f"<code>{esc(hexd)}</code>")
+    p.append("</div>")
+
+    # GATT structure
+    p.append("<h2>GATT (structure)</h2>")
+    for svc in rep["gatt"]["services"]:
+        p.append(f"<h3>{esc(svc['name'])} <code>{esc(svc['uuid'])}</code></h3>")
+        p.append("<table><thead><tr><th>Handle</th><th>Caractéristique</th>"
+                 "<th>Props</th><th>Descripteurs</th></tr></thead><tbody>")
+        for ch in svc["characteristics"]:
+            desc = ", ".join(d["name"] for d in ch["descriptors"]) or "—"
+            p.append(f"<tr><td><code>0x{ch['handle']:04x}</code></td><td>{esc(ch['name'])}</td>"
+                     f"<td><code>{esc(_props_letters(ch['properties']))}</code></td>"
+                     f"<td>{esc(desc)}</td></tr>")
+        p.append("</tbody></table>")
+
+    # Audit d'accès
+    p.append("<h2>Audit d'accès (lecture seule)</h2>")
+    p.append("<table><thead><tr><th>Handle</th><th>Caractéristique</th><th>Annoncé</th>"
+             "<th>Lecture</th><th>Verdict</th></tr></thead><tbody>")
+    for r in rep["audit"]:
+        rd = r["read"]
+        if rd is None:
+            acc = "—"
+        elif rd["ok"]:
+            acc = f"✓ en clair ({rd['length']} o)"
+        elif rd.get("att_code") is not None:
+            acc = f"0x{rd['att_code']:02x} {rd['att_name']}"
+        else:
+            acc = "erreur"
+        sev = {"open": "sev-open", "secure": "sev-secure"}.get(r["severity"], "sev-none")
+        p.append(f"<tr><td><code>0x{r['handle']:04x}</code></td><td>{esc(uuid_label(r['uuid']))}</td>"
+                 f"<td><code>{esc(_props_letters(r['properties']))}</code></td><td>{esc(acc)}</td>"
+                 f"<td class={sev}>{esc(r['verdict'])}</td></tr>")
+    p.append("</tbody></table>")
+
+    p.append(f"<footer>{esc(_SMP_NOTE)}</footer></main></body></html>")
+    return "".join(p)
+
+
 # ----- diff entre deux rapports (baseline JSON vs rapport courant) -----
 
 def _char_index(rep):
@@ -1796,8 +1914,12 @@ async def report(client, args, adv):
                   else "✅ Identique à la baseline.", file=sys.stderr)
         sys.exit(2 if changed else 0)
 
-    text = (json.dumps(rep, indent=2, ensure_ascii=False)
-            if args.format == "json" else _report_markdown(rep))
+    if args.format == "json":
+        text = json.dumps(rep, indent=2, ensure_ascii=False)
+    elif args.format == "html":
+        text = _report_html(rep)
+    else:
+        text = _report_markdown(rep)
     _emit_report(text, args.output, "Rapport",
                  f" ({len(records)} caractéristique(s), format {args.format})")
 
@@ -2257,7 +2379,7 @@ def build_parser():
 
     report_p = sub.add_parser("report", help="Rapport consolidé d'un appareil : advertising + GATT + audit (lecture seule)")
     report_p.add_argument("mac")
-    report_p.add_argument("--format", choices=["md", "json"], default="md", help="Format de sortie (défaut : md)")
+    report_p.add_argument("--format", choices=["md", "json", "html"], default="md", help="Format de sortie (défaut : md)")
     report_p.add_argument("--json", action="store_const", const="json", dest="format", help="Raccourci pour --format json")
     report_p.add_argument("-o", "--output", help="Écrire le rapport dans un fichier au lieu de la sortie standard")
     report_p.add_argument("-t", "--timeout", type=float, default=8, help="Durée du pré-scan advertising en s (défaut : 8 ; 0 avec --no-scan)")

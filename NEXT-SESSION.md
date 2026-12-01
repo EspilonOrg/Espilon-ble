@@ -93,7 +93,10 @@ Vue d'ensemble détaillée (toutes les dimensions, priorités) :
       0 déco). Reste : tester l'overflow réel (512/513) quand OK pour risquer un
       crash de la cible. Helpers : `brute_lengths`, `_length_candidates`,
       `_length_note`.
-- [ ] `report --format html` (aujourd'hui MD/JSON).
+- [x] `report --format html` (fait 2026-12-01) : rapport autonome HTML (CSS
+      inline, thème clair/sombre auto), mêmes sections que le MD + enrichi (type
+      d'adresse classifié, UUIDs par largeur, verdicts colorés). Helpers
+      `_report_html`, `_REPORT_CSS`. Validé : HTML bien formé sur la cible.
 - [ ] `report --pair` : inclure un `audit appairage` dans le rapport consolidé.
 - [ ] `listen` multi-caractéristiques en une session.
 
