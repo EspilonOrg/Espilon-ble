@@ -46,9 +46,19 @@ Vue d'ensemble détaillée (toutes les dimensions, priorités) :
 ## 2. Roadmap (priorisée dans AUDIT-COVERAGE.md)
 
 **P1 (cœur) :**
-- [ ] **Infos de pairing SMP** dans `audit appairage` : méthode (Just Works /
-      Passkey / Numeric Comp), LE Secure Connections vs Legacy, taille de clé.
-      ⇒ dépend de **BlueZ / Linux** (`btmon` ou sniffer ; hors portée bleak/bluepy).
+- [x] **Infos de pairing SMP** (fait 2026-12-01) : `audit appairage --smp` lance
+      `btmon` en arrière-plan pendant l'appairage (capture **locale**, pas de
+      sniffer radio) et parse les PDU SMP → méthode (Just Works / Passkey /
+      Numeric Comparison), LE Secure Connections vs Legacy, taille de clé,
+      bonding, IO capabilities. Helpers : `_parse_smp_text`, `_smp_method`,
+      `_smp_summary`, `_capture_smp`. Clé JSON `appairage.smp`. `doctor` signale
+      btmon. ⚠️ **Nécessite `sudo`** (socket monitor) et **Linux**.
+      **Pas validé bout-en-bout** : btmon demande sudo (indispo dans la session
+      Claude) et la cible CTF refuse l'appairage → aucun échange SMP. Le **parser
+      est unit-testé** (SC Just Works, Legacy Passkey, SC Numeric Comp, échec) ;
+      la dégradation sans sudo est validée sur matériel (message clair, pas de
+      crash). **À refaire** : `sudo python3 ble_tools.py audit appairage --smp
+      <mac>` sur un appareil qui impose réellement SMP, pour valider le parse réel.
 - [x] **Audit au niveau descripteur** (fait 2026-12-01) : `audit gatt --descripteurs`
       énumère et lit (lecture seule) les descripteurs de chaque caractéristique et
       décode CCCD (0x2902), User Description (0x2901), Presentation Format (0x2904),

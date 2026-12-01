@@ -23,11 +23,13 @@ import argparse
 import asyncio
 import contextlib
 import json
+import os
 import re
 import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 
 import tabulate as tabulate_module
@@ -1102,6 +1104,128 @@ def _print_bluepy_pair_help():
           "profite du lien chiffré. (bluetoothctl est interactif hors Just Works.)")
 
 
+# ----- SMP via btmon (capture locale de l'appairage, sans sniffer radio) -----
+
+_SMP_IO_CAPS = {0x00: "DisplayOnly", 0x01: "DisplayYesNo", 0x02: "KeyboardOnly",
+                0x03: "NoInputNoOutput", 0x04: "KeyboardDisplay"}
+
+
+def _parse_smp_text(text):
+    """Parse la sortie texte de `btmon -r` : extrait les PDU SMP Pairing
+    Request/Response (IO capability, flags d'auth, taille de clé max) et détecte
+    les PDU LE Secure Connections (Public Key / DHKey Check) et un échec éventuel."""
+    def section(start, end_markers):
+        i = text.find(start)
+        if i < 0:
+            return None
+        rest = text[i + len(start):]
+        cut = min((p for p in (rest.find(m) for m in end_markers) if p >= 0), default=-1)
+        return rest[:cut] if cut >= 0 else rest
+
+    def fields(block):
+        if block is None:
+            return None
+        io = re.search(r"IO capability:.*\(0x([0-9a-fA-F]{2})\)", block)
+        auth = re.search(r"Authentication requirement:.*\(0x([0-9a-fA-F]{2})\)", block)
+        ks = re.search(r"Max encryption key size:\s*(\d+)", block)
+        io_code = int(io.group(1), 16) if io else None
+        av = int(auth.group(1), 16) if auth else 0
+        return {"io": _SMP_IO_CAPS.get(io_code, f"0x{io_code:02x}" if io_code is not None else "?"),
+                "bonding": bool(av & 0x03), "mitm": bool(av & 0x04), "sc": bool(av & 0x08),
+                "keysize": int(ks.group(1)) if ks else None}
+
+    req = fields(section("Pairing Request", ("Pairing Response", "Pairing Failed")))
+    resp = fields(section("Pairing Response", ("SMP:", "> ", "< ")))
+    failed = None
+    m = re.search(r"Pairing Failed.*?Reason:\s*([^\n]+)", text, re.S)
+    if m:
+        failed = m.group(1).strip()
+    return {"req": req, "resp": resp, "failed": failed,
+            "public_key": "Public Key" in text, "dhkey": "DHKey Check" in text}
+
+
+def _smp_method(req, resp, sc):
+    """Déduit la méthode d'appairage des IO capabilities + flag MITM (approx. de
+    la table d'association du cœur BT)."""
+    if not req["mitm"] and not resp["mitm"]:
+        return "Just Works (aucun MITM requis)"
+    if req["io"] == "NoInputNoOutput" or resp["io"] == "NoInputNoOutput":
+        return "Just Works (un côté NoInputNoOutput)"
+    yesno = {"DisplayYesNo", "KeyboardDisplay"}
+    if sc and req["io"] in yesno and resp["io"] in yesno:
+        return "Numeric Comparison"
+    return "Passkey Entry"
+
+
+def _smp_summary(parsed):
+    """Lignes lisibles à partir d'un dict parsé par _parse_smp_text."""
+    req, resp = parsed["req"], parsed["resp"]
+    lines = []
+    if parsed["failed"]:
+        lines.append(f"⚠️ Appairage SMP échoué — {parsed['failed']}")
+    if not req or not resp:
+        lines.append("PDU Pairing Request/Response non capturés "
+                     "(pas d'échange SMP, ou btmon n'a pas tourné au bon moment).")
+        return lines
+    sc = req["sc"] and resp["sc"]
+    sc_note = " (confirmé : Public Key/DHKey vus)" if sc and (parsed["public_key"] or parsed["dhkey"]) else ""
+    keys = [k for k in (req["keysize"], resp["keysize"]) if k is not None]
+    lines.append(f"Méthode d'appairage   : {_smp_method(req, resp, sc)}")
+    lines.append(f"LE Secure Connections : {'oui' if sc else 'non (Legacy)'}{sc_note}")
+    lines.append(f"Taille de clé négociée: {min(keys)} octets" if keys else "Taille de clé         : ?")
+    lines.append(f"Bonding               : {'oui' if req['bonding'] and resp['bonding'] else 'non'}")
+    lines.append(f"IO capabilities       : initiateur={req['io']}, répondeur={resp['io']}")
+    return lines
+
+
+async def _capture_smp(iface, pair_coro):
+    """Lance btmon pendant l'appairage (pair_coro) et parse les PDU SMP capturés
+    localement — pas de sniffer radio. Renvoie le dict parsé, ou None si la
+    capture est impossible. `pair_coro` est toujours awaité exactement une fois."""
+    if not shutil.which("btmon"):
+        print("[INFO] --smp : btmon introuvable (paquet 'bluez'). Appairage sans capture SMP.")
+        await pair_coro
+        return None
+    fd, cap = tempfile.mkstemp(prefix="ble_smp_", suffix=".btsnoop")
+    os.close(fd)
+    proc = None
+    try:
+        try:
+            proc = subprocess.Popen(["btmon", "-i", f"hci{iface}", "-w", cap],
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        except OSError as e:
+            print(f"[INFO] --smp : lancement de btmon impossible ({e}). Sans capture SMP.")
+            await pair_coro
+            return None
+        await asyncio.sleep(0.4)  # laisser btmon s'attacher à la socket monitor
+        if proc.poll() is not None:  # btmon a quitté aussitôt → droits insuffisants
+            err = (proc.stderr.read() or b"").decode("utf-8", "replace").strip()
+            print(f"[INFO] --smp : btmon n'a pas pu capturer ({err or 'permission'}). "
+                  "Relance la commande avec sudo. Appairage sans capture SMP.")
+            proc = None
+            await pair_coro
+            return None
+        await pair_coro
+        await asyncio.sleep(0.4)  # laisser les derniers PDU s'écrire
+    finally:
+        if proc and proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=3)
+            except subprocess.SubprocessError:
+                proc.kill()
+    parsed = None
+    try:
+        out = subprocess.run(["btmon", "-r", cap], capture_output=True, text=True, timeout=10)
+        parsed = _parse_smp_text(out.stdout)
+    except (OSError, subprocess.SubprocessError) as e:
+        print(f"[INFO] --smp : rendu btmon impossible ({e}).")
+    finally:
+        with contextlib.suppress(OSError):
+            os.unlink(cap)
+    return parsed
+
+
 async def _audit_connected(client, args, levels):
     """Exécute les niveaux qui exigent une connexion (gatt / appairage / ecriture),
     dans l'ordre, sur la même connexion. Chaque niveau est indépendant : 'gatt' ne
@@ -1140,7 +1264,17 @@ async def _audit_connected(client, args, levels):
             if not as_json:
                 _print_audit_table(rows_b, recs_b, False, final_note=False)
                 print("\n── appairage ──")
-            await pair(client, backend=args.backend, suggest_reaudit=False)
+            if getattr(args, "smp", False):
+                smp = await _capture_smp(
+                    args.iface, pair(client, backend=args.backend, suggest_reaudit=False))
+            else:
+                smp = None
+                await pair(client, backend=args.backend, suggest_reaudit=False)
+            if smp is not None and not as_json:
+                print("\n── SMP (btmon) ──")
+                for ln in _smp_summary(smp):
+                    print(f"  {ln}")
+            pair_result = {}
             if not client.is_connected:
                 print("[INFO] Connexion perdue pendant l'appairage : ré-audit impossible.")
             else:
@@ -1149,11 +1283,16 @@ async def _audit_connected(client, args, levels):
                 rows_a, recs_a = await _audit_pass(client, chars, False, None, args.values)
                 if as_json:
                     opened = [r["handle"] for r in _pair_opened(recs_b, recs_a)]
-                    results["appairage"] = {"avant": recs_b, "apres": recs_a, "debloquees": opened}
+                    pair_result = {"avant": recs_b, "apres": recs_a, "debloquees": opened}
                 else:
                     _print_audit_table(rows_a, recs_a, False, final_note=False)
                     _print_pair_diff(recs_b, recs_a)
-                    print(_SMP_NOTE)
+                    if smp is None:
+                        print(_SMP_NOTE)
+            if as_json:
+                if smp is not None:
+                    pair_result["smp"] = smp
+                results["appairage"] = pair_result
 
     if "ecriture" in levels:
         _audit_banner("ecriture", as_json)
@@ -1769,6 +1908,9 @@ def add_audit_args(p):
     p.add_argument("--descripteurs", action="store_true",
                    help="Niveau 'gatt' : auditer aussi les descripteurs (CCCD 0x2902, "
                         "User Description 0x2901, Presentation Format 0x2904, Extended Properties)")
+    p.add_argument("--smp", action="store_true",
+                   help="Niveau 'appairage' : capturer le SMP via btmon (méthode, "
+                        "LE Secure Connections vs Legacy, taille de clé). Linux + sudo.")
     p.add_argument("--json", action="store_true", help="Sortie JSON (niveaux gatt/appairage/ecriture)")
 
 
@@ -1899,6 +2041,10 @@ def doctor(args):
             line("✓", "btmgmt présent (--spoof-mac possible)")
         else:
             line("•", "btmgmt absent (--spoof-mac indisponible) — paquet 'bluez'")
+        if shutil.which("btmon"):
+            line("✓", "btmon présent (audit appairage --smp possible, avec sudo)")
+        else:
+            line("•", "btmon absent (audit appairage --smp indisponible) — paquet 'bluez'")
         line("•", "Avec bleak, scan/connexion/appairage ne nécessitent pas root.")
     elif IS_WINDOWS:
         line("•", "Windows : adaptateur Bluetooth 4.0+ activé requis (bleak via WinRT).")

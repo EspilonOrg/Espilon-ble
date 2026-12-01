@@ -502,6 +502,7 @@ python ble_tools.py audit gatt AC:EB:E6:DA:26:8A        (connexion + lecture des
 python ble_tools.py audit gatt AC:EB:E6:DA:26:8A --descripteurs   (+ descripteurs : CCCD, user desc, presentation format…)
 python ble_tools.py audit gatt AC:EB:E6:DA:26:8A 0x29 0x2b   (seulement ces handles)
 python ble_tools.py audit appairage AC:EB:E6:DA:26:8A   (audit → appairage SMP → ré-audit)
+sudo python ble_tools.py audit appairage AC:EB:E6:DA:26:8A --smp   (+ capture SMP via btmon : méthode, SC/Legacy, taille de clé)
 python ble_tools.py audit ecriture AC:EB:E6:DA:26:8A 0x2b --probe-data test   (probe d'écriture, handles obligatoires)
 python ble_tools.py audit passif,gatt AC:EB:E6:DA:26:8A (plusieurs niveaux d'un coup)
 python ble_tools.py audit tout AC:EB:E6:DA:26:8A        (passif + actif + gatt + appairage ; écriture reste explicite)
@@ -558,6 +559,7 @@ n'écrit que si on fournit `--probe-data`.
 | `-t, --timeout` | Durée du scan pour les niveaux `passif`/`actif` (défaut : 8 s) |
 | `--values` | Afficher les valeurs lues (par défaut, seulement l'accès et la taille) |
 | `--descripteurs` | Niveau `gatt` : auditer aussi les **descripteurs** de chaque caractéristique |
+| `--smp` | Niveau `appairage` : capturer le **SMP** via `btmon` (Linux + `sudo`) |
 | `--json` | Sortie JSON par niveau (bannières et `[INFO]` partent sur stderr) |
 
 Avec `--descripteurs`, le niveau `gatt` énumère et lit (lecture seule) les
@@ -567,11 +569,30 @@ seulement avec `--values`), **Presentation Format** (`0x2904` — type, exposant
 unité) et **Extended Properties** (`0x2900`). En JSON, ils apparaissent sous la
 clé `gatt_descripteurs` (la clé `gatt` des caractéristiques reste inchangée).
 
-**Ce que l'audit ne voit pas.** Le *mode* d'appairage (Just Works / Passkey,
-Legacy / Secure Connections, taille de clé) se négocie dans **SMP**, sous le
-GATT : ni bleak ni bluepy n'y donnent accès. Pour l'obtenir, lire les paquets
-avec `btmon` (BlueZ) ou un sniffer (nRF52840 / Sniffle). Le type d'adresse
-(public / aléatoire), lui, est déjà donné par [`recon`](#recon--scanner).
+**Le mode d'appairage SMP (`--smp`).** Le *mode* d'appairage (Just Works /
+Passkey / Numeric Comparison, Legacy / LE Secure Connections, taille de clé) se
+négocie dans **SMP**, sous le GATT : ni bleak ni bluepy n'y donnent accès
+directement. Mais comme `audit appairage` fait **son propre** appairage, on peut
+l'observer **localement** — sans sniffer radio — avec `--smp`, qui lance
+`btmon` (le moniteur BlueZ) en arrière-plan pendant l'appairage et décode les
+PDU SMP :
+
+```
+── SMP (btmon) ──
+  Méthode d'appairage   : Numeric Comparison
+  LE Secure Connections : oui (confirmé : Public Key/DHKey vus)
+  Taille de clé négociée: 16 octets
+  Bonding               : oui
+  IO capabilities       : initiateur=DisplayYesNo, répondeur=DisplayYesNo
+```
+
+`btmon` ouvre la socket *monitor* du noyau : il faut donc lancer la commande
+avec **`sudo`**, sous **Linux**. Si btmon manque ou que les droits sont
+insuffisants, l'appairage se poursuit normalement et l'outil le signale (pas de
+capture SMP). En JSON, le résultat apparaît sous `appairage.smp`. Un **sniffer
+radio** (nRF52840 / Sniffle) ne reste nécessaire que pour observer l'appairage
+*d'autres* appareils, pas le vôtre. Le type d'adresse (public / aléatoire), lui,
+est déjà donné par [`recon`](#recon--scanner).
 
 ---
 
