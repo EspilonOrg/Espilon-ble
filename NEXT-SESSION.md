@@ -51,9 +51,13 @@ Vue d'ensemble détaillée (toutes les dimensions, priorités) :
       ⇒ dépend de **BlueZ / Linux** (`btmon` ou sniffer ; hors portée bleak/bluepy).
 - [ ] **Audit au niveau descripteur** (pas que les caractéristiques) : étendre
       `audit gatt` aux descripteurs (CCCD, user desc, presentation format…).
-- [ ] **Décodage complet des AD structures** advertising (flags, UUIDs 16/32/128,
-      service data, appearance, tx power) + **type d'adresse** (public / random
-      static / RPA / non-resolvable). Le Company ID est déjà résolu (`2fc62b2`).
+- [x] **Décodage complet des AD structures** advertising (fait 2026-12-01) :
+      `recon <mac>` affiche le **type d'adresse** classifié (public / random
+      statique / RPA / NRPA), l'**appearance** décodée, les **UUIDs groupés par
+      largeur** (16 / 32 / 128 bits), flags, tx power, service/manufacturer data.
+      Helpers : `classify_address`, `decode_appearance`, `categorize_uuids` ;
+      appearance aussi côté bluepy (AD type 0x19). Branches testées en unitaire.
+      *Reste :* enrichir `APPEARANCE_CATEGORIES` (table partielle) si besoin.
 
 **P2 (confort/profondeur) :**
 - [ ] **Polish** : masquer le `UserWarning` bleak « Using default MTU value »

@@ -323,6 +323,9 @@ def parse_scan_entry(e):
         if tag in data and len(data[tag]) >= size:
             service_data[_uuid_list(data[tag][:size], size)[0]] = data[tag][size:]
     tx = data.get(0x0A)
+    appearance = None
+    if 0x19 in data and len(data[0x19]) >= 2:  # AD type 0x19 = Appearance
+        appearance = int.from_bytes(data[0x19][:2], "little")
     return {
         "address": e.addr.upper(),
         "name": name,
@@ -330,6 +333,7 @@ def parse_scan_entry(e):
         "connectable": bool(e.connectable),
         "rssi": e.rssi,
         "flags": data[0x01][0] if data.get(0x01) else None,
+        "appearance": appearance,
         "tx_power": int.from_bytes(tx[:1], "little", signed=True) if tx else None,
         "service_uuids": uuids,
         "manufacturer_data": manufacturer,

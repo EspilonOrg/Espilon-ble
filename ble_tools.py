@@ -107,6 +107,58 @@ def decode_ble_flags(flag_value):
     return results or ["Aucun flag connu activé"]
 
 
+def classify_address(address, addr_type):
+    """Type d'adresse BLE lisible. 'public' = assignée IEEE (OUI constructeur).
+    Une adresse 'random' se sous-classe via les 2 bits de poids fort du 1er octet :
+    0b11 = statique, 0b01 = résoluble (RPA), 0b00 = non-résoluble (NRPA),
+    0b10 = réservé."""
+    if not addr_type:
+        return "?"
+    at = str(addr_type).lower()
+    if at == "public":
+        return "public (assignée IEEE / OUI constructeur)"
+    if at == "random":
+        try:
+            msb = int(str(address).split(":")[0], 16)
+        except (ValueError, AttributeError, IndexError):
+            return "random (sous-type indéterminé)"
+        kind = {0b11: "statique", 0b01: "résoluble (RPA)",
+                0b00: "non-résoluble (NRPA)", 0b10: "réservé"}[(msb >> 6) & 0b11]
+        return f"random — {kind}"
+    return at
+
+
+# Catégories « Appearance » (BT SIG) : value >> 6 = catégorie, 6 bits bas = sous-cat.
+# Sous-ensemble courant ; une catégorie absente est signalée « inconnue ».
+APPEARANCE_CATEGORIES = {
+    0x000: "Générique / Inconnu", 0x001: "Téléphone", 0x002: "Ordinateur",
+    0x003: "Montre", 0x004: "Horloge", 0x005: "Écran", 0x006: "Télécommande",
+    0x007: "Lunettes", 0x008: "Tag", 0x009: "Porte-clés", 0x00A: "Lecteur multimédia",
+    0x00B: "Lecteur code-barres", 0x00C: "Thermomètre",
+    0x00D: "Capteur fréquence cardiaque", 0x00E: "Tension artérielle",
+    0x00F: "Périphérique HID", 0x010: "Glucomètre", 0x011: "Capteur course/marche",
+    0x012: "Cyclisme", 0x031: "Oxymètre de pouls", 0x033: "Balance / poids",
+    0x051: "Capteur extérieur",
+}
+
+
+def decode_appearance(value):
+    """Décode le champ Appearance (16 bits) en catégorie lisible, ou None."""
+    if value is None:
+        return None
+    try:
+        value = int(value)
+    except (TypeError, ValueError):
+        return None
+    cat = (value >> 6) & 0x3FF
+    sub = value & 0x3F
+    name = APPEARANCE_CATEGORIES.get(cat, "catégorie inconnue")
+    s = f"0x{value:04x} — {name}"
+    if sub:
+        s += f" (sous-catégorie {sub})"
+    return s
+
+
 # ------------------------------------------- Company IDs (manufacturer data)
 
 # Sous-ensemble de la liste officielle BT SIG "Assigned Numbers / Company
@@ -247,8 +299,9 @@ def set_mac(iface, new_mac):
 # ----------------------------------------------------------------- recon
 
 def _adv_details(adv):
-    """Infos dépendantes de la plateforme : flags, type d'adresse, connectable."""
-    flags = addr_type = connectable = None
+    """Infos dépendantes de la plateforme : flags, type d'adresse, connectable,
+    appearance (quand la pile les expose)."""
+    flags = addr_type = connectable = appearance = None
     pdata = adv.platform_data
     if IS_WINDOWS and len(pdata) > 1 and pdata[1] is not None:
         ev = pdata[1].adv or pdata[1].scan
@@ -272,7 +325,8 @@ def _adv_details(adv):
         adv_flags = props.get("AdvertisingFlags")
         if adv_flags:
             flags = adv_flags[0]
-    return flags, addr_type, connectable
+        appearance = props.get("Appearance")
+    return flags, addr_type, connectable, appearance
 
 
 def _passive_or_patterns():
@@ -310,7 +364,7 @@ async def scan_bleak(timeout, adapter_kw=None, passive=False):
                                         scanning_mode=mode, **kwargs)
     entries = []
     for dev, adv in found.values():
-        flags, addr_type, connectable = _adv_details(adv)
+        flags, addr_type, connectable, appearance = _adv_details(adv)
         entries.append({
             "address": dev.address.upper(),
             "name": adv.local_name or dev.name,
@@ -318,6 +372,7 @@ async def scan_bleak(timeout, adapter_kw=None, passive=False):
             "connectable": connectable,
             "rssi": adv.rssi,
             "flags": flags,
+            "appearance": appearance,
             "tx_power": adv.tx_power,
             "service_uuids": list(adv.service_uuids),
             "manufacturer_data": dict(adv.manufacturer_data),
@@ -375,15 +430,26 @@ async def scan_ble(mac, timeout, hide_unknown=False, full=False, adapter_kw=None
         if e["address"] != mac.upper():
             continue
         flags = e["flags"]
-        print(f"Adresse     : {e['address']}")
-        print(f"Nom         : {e['name'] or '<inconnu>'}")
-        print(f"Type        : {e['addr_type'] or '?'}")
-        print(f"Connectable : {'?' if e['connectable'] is None else e['connectable']}")
-        print(f"Flags       : {', '.join(decode_ble_flags(flags)) if flags is not None else 'Aucun flag'}")
-        print(f"RSSI        : {e['rssi']} dBm")
-        print(f"TX power    : {e['tx_power'] if e['tx_power'] is not None else '?'}")
-        svcs = [uuid_label(u) for u in dict.fromkeys(e["service_uuids"])]
-        print(f"Services    : {', '.join(svcs) or '-'}")
+        appearance = decode_appearance(e.get("appearance"))
+        print(f"Adresse       : {e['address']}")
+        print(f"Nom           : {e['name'] or '<inconnu>'}")
+        print(f"Type d'adresse: {classify_address(e['address'], e['addr_type'])}")
+        print(f"Connectable   : {'?' if e['connectable'] is None else e['connectable']}")
+        print(f"Flags         : {', '.join(decode_ble_flags(flags)) if flags is not None else 'Aucun flag'}")
+        print(f"Appearance    : {appearance or '-'}")
+        print(f"RSSI          : {e['rssi']} dBm")
+        print(f"TX power      : {str(e['tx_power']) + ' dBm' if e['tx_power'] is not None else '-'}")
+        # UUIDs de service groupés par largeur (16 / 32 / 128 bits).
+        by_width = {16: [], 32: [], 128: []}
+        for width, label in categorize_uuids(e["service_uuids"]):
+            by_width[width].append(label)
+        if any(by_width.values()):
+            print("UUIDs service :")
+            for width in (16, 32, 128):
+                if by_width[width]:
+                    print(f"  - {width} bits : {', '.join(by_width[width])}")
+        else:
+            print("UUIDs service : -")
         for cid, data in e["manufacturer_data"].items():
             print(f"Manufacturer 0x{cid:04x} ({company_name(cid)}) : {bytes(data).hex()}")
         for uuid, data in e["service_data"].items():
@@ -445,6 +511,23 @@ def uuid_label(u, show_all=False):
             label += f" {'(custom)' if name == 'Vendor specific' else name}"
         return f"{label}\n{u}" if show_all else label
     return u if show_all else u[:8] + "..."
+
+
+def categorize_uuids(uuids):
+    """Répartit des UUID (bleak les fournit en 128 bits) par largeur SIG :
+    16 ou 32 bits (base SIG 0000...-0000-1000-8000-00805f9b34fb) ou 128 bits
+    (propriétaire). Renvoie [(largeur, label), ...], ordre préservé, sans doublon."""
+    out = []
+    for u in dict.fromkeys(str(x).lower() for x in uuids):
+        if u.endswith(SIG_BASE):
+            if u.startswith("0000"):
+                out.append((16, uuid_label(u)))
+            else:
+                nm = uuidstr_to_str(u)
+                out.append((32, f"0x{u[:8]}" + (f" {nm}" if nm and nm != "Unknown" else "")))
+        else:
+            out.append((128, u))
+    return out
 
 
 # propriété bleak -> lettre ; chaque lettre a sa position fixe dans la colonne

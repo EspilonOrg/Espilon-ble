@@ -37,7 +37,10 @@ Cible de référence : BLE CTF ESP32 — MAC `AC:EB:E6:DA:26:8A`, nom `BLECTF_26
 
 - [x] `python ble_tools.py recon --active` → l'ESP32 apparaît (`BLECTF_268A`)
       *(validé matériel 2026-12-01 ; `recon` passif OK une fois experimental activé)*
-- [ ] `python ble_tools.py recon AC:EB:E6:DA:26:8A` → détail des annonces
+- [x] `python ble_tools.py recon AC:EB:E6:DA:26:8A --active` → détail des annonces
+      *(validé matériel 2026-12-01 : type d'adresse classifié « public », UUID
+      0x00ff rangé en 16 bits, tx power -21 dBm ; branches random/appearance/32-128
+      bits testées en unitaire)*
 - [x] `python ble_tools.py info AC:EB:E6:DA:26:8A` → table GATT (services, chars, props)
       *(validé matériel 2026-12-01 ; corrige un crash `tabulate` sous tabulate 0.9.0)*
 - [x] `python ble_tools.py read AC:EB:E6:DA:26:8A 0x29` → lit le score

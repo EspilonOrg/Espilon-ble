@@ -211,8 +211,11 @@ annonces, sans rien émettre. `--active` envoie des `SCAN_REQ` pour solliciter
 un `SCAN_RSP` — utile quand le **nom complet** ou des données en plus n'arrivent
 que dans la réponse de scan. En contrepartie, le scan actif **émet** des paquets
 que la cible reçoit (moins discret). *(bleak uniquement ; `--backend bluepy`
-scanne toujours en actif. Sous Linux/BlueZ, le mode passif peut exiger des
-`or_patterns` — si bleak refuse, repasse en `--active`.)*
+scanne toujours en actif. Sous Linux/BlueZ, le mode passif passe par l'API
+Advertisement Monitor et exige que BlueZ tourne en **mode expérimental**
+(`Experimental = true` dans `/etc/bluetooth/main.conf` puis redémarrage du
+service) ; sinon `recon` l'indique et bascule sur `--active`. `doctor` montre
+l'état du mode expérimental.)*
 
 Avec une adresse : détaille les paquets d'annonce (advertising) de cet appareil.
 
@@ -221,15 +224,27 @@ python ble_tools.py recon AC:EB:E6:DA:26:8A
 ```
 
 ```
-Adresse     : AC:EB:E6:DA:26:8A
-Nom         : BLECTF_268A
-Type        : public
-Connectable : True
-Flags       : LE General Discoverable Mode, BR/EDR Not Supported
-RSSI        : -32 dBm
-TX power    : -21
-Services    : 0x00ff (custom)
+Adresse       : AC:EB:E6:DA:26:8A
+Nom           : BLECTF_268A
+Type d'adresse: public (assignée IEEE / OUI constructeur)
+Connectable   : True
+Flags         : LE General Discoverable Mode, BR/EDR Not Supported
+Appearance    : -
+RSSI          : -32 dBm
+TX power      : -21 dBm
+UUIDs service :
+  - 16 bits : 0x00ff (custom)
 ```
+
+Les structures AD sont décodées :
+
+- **Type d'adresse** : `public` (assignée IEEE/OUI) ou `random`, avec son
+  sous-type déduit des 2 bits de poids fort — **statique**, **résoluble (RPA)**
+  ou **non-résoluble (NRPA)**.
+- **Appearance** (AD type `0x19`) : décodée en catégorie lisible (téléphone,
+  montre, capteur de fréquence cardiaque…) quand l'appareil l'annonce.
+- **UUIDs de service** groupés par largeur : **16 / 32 / 128 bits** (les UUID
+  128 bits propriétaires affichés en entier).
 
 Le nom affiché ici est celui **annoncé** dans l'advertising. Il peut différer
 du *Device Name* exposé dans le serveur GATT (caractéristique `0x2A00`, visible
