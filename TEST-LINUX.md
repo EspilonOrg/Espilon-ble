@@ -3,6 +3,12 @@
 Ce que WSL **ne peut pas** couvrir (pas de contrôleur BT) et qu'il faut valider
 sur une vraie machine Linux avec un adaptateur Bluetooth 4.0+ allumé.
 
+> Pour la vision d'ensemble (toutes les dimensions d'un audit BLE, l'existant
+> vs le reste à développer) : [AUDIT-COVERAGE.md](AUDIT-COVERAGE.md).
+> Cette checklist-ci valide **l'existant** ; au fur et à mesure que de
+> nouvelles commandes arrivent (ex. `report`, `audit --diff`), ajouter leur
+> ligne de test ici.
+
 Cible de référence : BLE CTF ESP32 — MAC `AC:EB:E6:DA:26:8A`, nom `BLECTF_268A`.
 
 > ⚠️ **Pas de spoil du CTF.** Pour tout ce qui écrit/teste sur la cible, se

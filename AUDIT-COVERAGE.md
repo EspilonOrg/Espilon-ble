@@ -1,0 +1,140 @@
+# Couverture d'audit BLE — carte & roadmap
+
+But : **analyser à fond un appareil BLE**. Ce document liste toutes les
+dimensions d'un audit BLE, ce que l'outil couvre **aujourd'hui**, ce qu'il
+reste à **développer** (priorisé), comment le **tester**, et ce qui **sort du
+scope** d'un client GATT (besoin matériel/outils tiers).
+
+- Validation de l'existant → [TEST-LINUX.md](TEST-LINUX.md)
+- Stratégie backend (bleak défaut, bluepy/bas niveau) → `README.md` §Backends
+- Cible de réf : BLE CTF ESP32 `AC:EB:E6:DA:26:8A` / `BLECTF_268A`.
+
+Légende : ✅ fait · 🟡 partiel · ⬜ à faire · 🔧 besoin matériel/outil tiers.
+Priorités : **P1** cœur de l'audit · **P2** confort/profondeur · **P3** avancé.
+
+---
+
+## A. Reconnaissance / couche advertising
+
+| Capacité | État | Cmd / piste |
+|---|---|---|
+| Scan passif (nom, MAC, RSSI) | ✅ | `recon` |
+| Détail des annonces d'un appareil | 🟡 | `recon <mac>` |
+| Décodage **complet des AD structures** (flags, UUIDs 16/32/128, service data, appearance, tx power) | ⬜ P1 | parser AD structuré |
+| **Type d'adresse** (public / random static / RPA / non-resolvable) | ⬜ P1 | lire depuis l'advertising |
+| Lookup **Company ID** (manufacturer data) | ⬜ P2 | table assigned numbers |
+| Connectable / scannable / directed | ⬜ P2 | flags PDU |
+| **RPA / rotation de MAC** (traçabilité) observée dans le temps | ⬜ P2 | scan prolongé + corrélation |
+| RSSI dans le temps (proximité) | ⬜ P3 | `recon --watch` |
+
+## B. Énumération GATT
+
+| Capacité | État | Cmd / piste |
+|---|---|---|
+| Services + caractéristiques + propriétés | ✅ | `info` |
+| **Descripteurs** (CCCD, user desc, presentation format…) | 🟡 | énumération complète des desc |
+| Services **inclus** / secondaires | ⬜ P2 | parcours GATT complet |
+| **Nommage des UUID connus** (assigned numbers) | ⬜ P2 | base UUID → nom |
+| Dump GATT complet en JSON (baseline) | 🟡 | `info --json` + desc |
+
+## C. Audit d'accès (clair vs annoncé) — **cœur**
+
+| Capacité | État | Cmd / piste |
+|---|---|---|
+| Lecture réelle par char + classement | ✅ | `audit` |
+| Mapping erreurs ATT (0x02/03/05/08/0c/0f) | ✅ | `audit` |
+| Sortie JSON | ✅ | `audit --json` |
+| **Audit au niveau descripteur** (pas que chars) | ⬜ P1 | étendre `audit` |
+| **Probe d'écriture** encadré (guard-rails handles) | 🟡 | `audit --probe-write` (déjà posé) → élargir/sécuriser |
+| Distinguer **auth vs chiffrement vs autorisation** dans le verdict | 🟡 | affiner le libellé par code ATT |
+| **Diff/baseline** entre deux audits (régression, avant/après firmware) | ⬜ P1 | `audit --diff baseline.json` |
+
+## D. Sécurité / appairage (SMP)
+
+| Capacité | État | Cmd / piste |
+|---|---|---|
+| Appairer / désappairer | ✅ | `pair` / `unpair` |
+| Diff des chars débloquées par le lien chiffré | ✅ | `audit --pair` |
+| Refus propre + recette `bluetoothctl` si backend sans SMP | ✅ | bluepy → message enrichi |
+| **Méthode de pairing** (Just Works / Passkey / Numeric Comp / OOB) | ⬜ P1 | lire du feature exchange |
+| **LE Secure Connections vs Legacy**, taille de clé négociée | ⬜ P1 | SMP pairing features |
+| **IO capabilities / MITM flag** rapportés | ⬜ P2 | SMP |
+| Persistance du bonding (reconnexion profite du lien) | 🟡 | vérif via ré-audit |
+| Test **key size minimal accepté** (downgrade) | ⬜ P3 | négociation forcée |
+
+## E. Notifications / indications
+
+| Capacité | État | Cmd / piste |
+|---|---|---|
+| S'abonner et capturer | ✅ | `listen` |
+| Décodage hex + ASCII, horodatage | 🟡 | enrichir l'affichage |
+| **Multi-caractéristiques** en une session | ⬜ P2 | `listen` plusieurs handles |
+| Stats de fréquence / log fichier | ⬜ P3 | `listen --log` |
+
+## F. Surface d'écriture / fuzzing
+
+| Capacité | État | Cmd / piste |
+|---|---|---|
+| Écrire une valeur (texte/hex), écoute optionnelle | ✅ | `write` |
+| Balayer une plage / wordlist + résumé des réponses | ✅ | `brute` |
+| **Tests de bornes** (longueur mini/maxi, MTU, overflow) | ⬜ P2 | `brute --lengths` |
+| Fuzzing structuré / mutation + classement des réactions | ⬜ P3 | moteur de mutation |
+| Détection de **crash/déconnexion** pendant l'écriture | ⬜ P2 | surveiller le lien |
+
+## G. Couche basse / lien (au-delà du client GATT)
+
+| Capacité | État | Cmd / piste |
+|---|---|---|
+| MTU négociée | ✅ | `shell mtu` / `--mtu` |
+| **Paramètres de connexion** (interval, latency, timeout) | ⬜ P2 | lire via backend |
+| **PHY** (1M / 2M / coded) | ⬜ P3 | nécessite API bas niveau |
+| Data Length Extension | ⬜ P3 | bas niveau |
+| **HCI brut / mgmt** pour contrôle fin | ⬜ P3 | scapy.layers.bluetooth / D-Bus / btmgmt (cf. mémoire : lib maison possible) |
+
+## H. Identité / vie privée
+
+| Capacité | État | Cmd / piste |
+|---|---|---|
+| Spoof de MAC le temps d'une commande | ✅ | `--spoof-mac` (btmgmt) |
+| Choix d'interface | ✅ | `--iface hciN` |
+| Analyse de la stratégie de privacy de la cible (RPA) | ⬜ P2 | cf. A |
+
+## I. Reporting / exploitation des résultats
+
+| Capacité | État | Cmd / piste |
+|---|---|---|
+| JSON sur `audit` | ✅ | `audit --json` |
+| **Rapport device consolidé** (recon+info+audit+pairing) | ⬜ P1 | `report <mac>` → MD/JSON |
+| Export Markdown / HTML lisible | ⬜ P2 | `report --format md` |
+| Baseline + comparaison dans le temps | ⬜ P1 | voir C (diff) |
+
+## J. Hors scope « client GATT » (🔧 matériel / outils tiers)
+
+À **orchestrer**, pas réimplémenter :
+
+- **Sniffing radio** (capturer l'air, le pairing) → nRF52840 + nRF Sniffer /
+  Ubertooth + Wireshark. L'outil peut documenter/lancer, pas remplacer.
+- **MITM actif** (GATTacker/btlejack-like) → matériel dédié.
+- **Capture/crack SMP** (clés de pairing) → sniffer + outils crypto.
+- **Bluetooth Classic** (SDP, RFCOMM, profils) → pile séparée, phase ultérieure
+  (cf. direction projet). Pas du BLE.
+
+---
+
+## Prochaines étapes suggérées (ordre)
+
+1. **P1 — `report <mac>`** : commande qui enchaîne recon + info(+desc) + audit
+   (+ audit --pair en option) et sort un JSON/MD consolidé. Rend l'analyse
+   « complète » reproductible et testable d'un coup.
+2. **P1 — baseline/diff** (`audit --diff`) : rejouer un audit et pointer les
+   changements (régression firmware, avant/après pairing).
+3. **P1 — décodage advertising + type d'adresse** (section A) : socle de la
+   reconnaissance.
+4. **P1 — infos de pairing SMP** (méthode, LESC vs legacy, key size) dans
+   `audit --pair`.
+5. **P2** : descripteurs dans `audit`, nommage UUID, multi-`listen`, bornes de
+   `brute`, params de connexion.
+
+> Garde-fou CTF : tout développement se teste sur handles **non-challenge**
+> (`0x29`, `0x2b`) ou en lecture seule (`recon`/`info`/`listen`/`audit`).
+> Ne jamais lire/divulguer la valeur d'un flag.

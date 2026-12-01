@@ -11,6 +11,10 @@ notifications non annoncées.
 Il a été écrit pour le BLE CTF de ce dépôt, mais marche avec n'importe quel
 périphérique BLE.
 
+**Pour aller plus loin :** [AUDIT-COVERAGE.md](AUDIT-COVERAGE.md) (carte de
+couverture d'un audit BLE complet + roadmap) et
+[TEST-LINUX.md](TEST-LINUX.md) (checklist de test réel sous Linux).
+
 ---
 
 ## Sommaire
