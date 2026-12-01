@@ -530,6 +530,75 @@ def categorize_uuids(uuids):
     return out
 
 
+# ------------------------------------------- descripteurs GATT (audit niveau desc.)
+
+# Types du Characteristic Presentation Format (0x2904) ; sous-ensemble courant.
+PRES_FORMAT_TYPES = {
+    0x01: "boolean", 0x04: "uint8", 0x06: "uint16", 0x08: "uint32", 0x0A: "uint48",
+    0x0C: "uint64", 0x0E: "sint8", 0x10: "sint16", 0x12: "sint32", 0x14: "sint64",
+    0x19: "utf8s", 0x1A: "utf16s", 0x25: "float32", 0x26: "float64",
+}
+
+
+def decode_cccd(raw):
+    """Client Characteristic Configuration (0x2902) : bit0 = notif, bit1 = indic."""
+    if not raw:
+        return "vide"
+    v = int.from_bytes(raw[:2], "little")
+    bits = []
+    if v & 0x0001:
+        bits.append("notifications ON")
+    if v & 0x0002:
+        bits.append("indications ON")
+    return ", ".join(bits) if bits else "désactivé (off)"
+
+
+def decode_presentation_format(raw):
+    """Characteristic Presentation Format (0x2904) : 7 octets
+    (format, exposant signé, unité, namespace, description)."""
+    if len(raw) < 7:
+        return f"incomplet ({raw.hex()})"
+    fmt = raw[0]
+    exp = int.from_bytes(raw[1:2], "little", signed=True)
+    unit = int.from_bytes(raw[2:4], "little")
+    ns = raw[4]
+    desc = int.from_bytes(raw[5:7], "little")
+    return (f"type={PRES_FORMAT_TYPES.get(fmt, f'0x{fmt:02x}')}, exposant={exp}, "
+            f"unité=0x{unit:04x}, namespace=0x{ns:02x}, description=0x{desc:04x}")
+
+
+def decode_ext_properties(raw):
+    """Characteristic Extended Properties (0x2900) : bit0 = reliable-write,
+    bit1 = writable-auxiliaries."""
+    v = int.from_bytes(raw[:2], "little") if raw else 0
+    bits = []
+    if v & 0x0001:
+        bits.append("reliable-write")
+    if v & 0x0002:
+        bits.append("writable-auxiliaries")
+    return ", ".join(bits) or "aucune"
+
+
+def _desc_short(uuid):
+    """UUID 16 bits d'un descripteur SIG (ex. '2902'), ou None si propriétaire."""
+    u = str(uuid).lower()
+    return u[4:8] if (u.endswith(SIG_BASE) and u.startswith("0000")) else None
+
+
+def decode_descriptor(uuid, raw):
+    """Décode un descripteur GATT bien connu en texte lisible ; sinon hex/texte."""
+    short = _desc_short(uuid)
+    if short == "2902":
+        return f"CCCD → {decode_cccd(raw)}"
+    if short == "2901":
+        return "User Description → " + raw.decode("utf-8", "replace")
+    if short == "2904":
+        return "Presentation Format → " + decode_presentation_format(raw)
+    if short == "2900":
+        return "Extended Properties → " + decode_ext_properties(raw)
+    return fmt_value(raw)
+
+
 # propriété bleak -> lettre ; chaque lettre a sa position fixe dans la colonne
 PROP_ABBR = {
     "read": "R", "write": "W", "write-without-response": "w", "notify": "N",
@@ -916,6 +985,55 @@ def _print_audit_table(rows, records, probe_write, final_note=True):
         print(_SMP_NOTE)
 
 
+async def _probe_read_descriptor(client, desc):
+    try:
+        return {"ok": True, "value": bytes(await client.read_gatt_descriptor(desc.handle))}
+    except Exception as e:  # noqa: BLE001 — on classe l'erreur, on ne l'avale pas
+        return {"ok": False, **classify_att(e, "read")}
+
+
+async def _audit_descriptors(client, chars, show_values):
+    """Énumère et lit (lecture seule) les descripteurs de chaque caractéristique.
+    Décode CCCD / User Description / Presentation Format / Extended Properties.
+    Renvoie (rows, records). Le texte des User Description (0x2901) n'est montré
+    qu'avec --values (contenu libre potentiellement sensible)."""
+    rows, records = [], []
+    for char in chars:
+        for desc in char.descriptors:
+            r = await _probe_read_descriptor(client, desc)
+            if not client.is_connected:
+                print(f"[ERREUR] connexion perdue pendant la lecture des descripteurs "
+                      f"de 0x{char.handle:04x}.")
+                return rows, records
+            if r["ok"]:
+                if _desc_short(desc.uuid) == "2901" and not show_values:
+                    decoded = f"User Description ({len(r['value'])} o) — -v pour le texte"
+                else:
+                    decoded = decode_descriptor(desc.uuid, r["value"])
+                access = f"✓ ({len(r['value'])} o)"
+            else:
+                decoded = "—"
+                access = _probe_cell(r, False)
+            rows.append([f"0x{char.handle:04x}", f"0x{desc.handle:04x}",
+                         uuid_label(desc.uuid), access, decoded])
+            records.append({"char_handle": char.handle, "handle": desc.handle,
+                            "uuid": str(desc.uuid), "name": uuid_label(desc.uuid),
+                            "read": _json_probe(r, show_values),
+                            "decoded": decoded if r["ok"] else None})
+    return rows, records
+
+
+def _print_descriptor_table(rows):
+    if not rows:
+        print("Aucun descripteur sur les caractéristiques auditées.")
+        return
+    headers = ["Caract.", "Descr.", "Descripteur", "Lecture", "Valeur décodée"]
+    tabulate_module.MIN_PADDING = 0
+    print(tabulate(rows, headers=headers, tablefmt="rounded_grid"))
+    print(f"{len(rows)} descripteur(s) — CCCD, User Description, Presentation Format, "
+          "Extended Properties décodés (lecture seule).")
+
+
 def _pair_opened(recs_before, recs_after):
     """Caractéristiques qui n'étaient pas 'open' avant et le sont devenues après appairage."""
     before = {r["handle"]: r for r in recs_before}
@@ -1003,6 +1121,13 @@ async def _audit_connected(client, args, levels):
             results["gatt"] = records
         else:
             _print_audit_table(rows, records, False)
+        if getattr(args, "descripteurs", False):
+            drows, drecords = await _audit_descriptors(client, chars, args.values)
+            if as_json:
+                results["gatt_descripteurs"] = drecords
+            else:
+                print("\n── descripteurs ──")
+                _print_descriptor_table(drows)
 
     if "appairage" in levels:
         _audit_banner("appairage", as_json)
@@ -1641,6 +1766,9 @@ def add_audit_args(p):
     p.add_argument("-t", "--timeout", type=float, default=8,
                    help="Durée du scan pour les niveaux passif/actif (défaut : 8 s)")
     p.add_argument("--values", action="store_true", help="Afficher les valeurs lues (⚠️ peut révéler des flags CTF)")
+    p.add_argument("--descripteurs", action="store_true",
+                   help="Niveau 'gatt' : auditer aussi les descripteurs (CCCD 0x2902, "
+                        "User Description 0x2901, Presentation Format 0x2904, Extended Properties)")
     p.add_argument("--json", action="store_true", help="Sortie JSON (niveaux gatt/appairage/ecriture)")
 
 

@@ -499,6 +499,7 @@ les **compose** avec une virgule (ordre canonique respecté) ou `tout`.
 python ble_tools.py audit passif AC:EB:E6:DA:26:8A      (écoute advertising — aucun paquet émis)
 python ble_tools.py audit actif AC:EB:E6:DA:26:8A       (scan actif SCAN_REQ — pas de connexion)
 python ble_tools.py audit gatt AC:EB:E6:DA:26:8A        (connexion + lecture des caractéristiques)
+python ble_tools.py audit gatt AC:EB:E6:DA:26:8A --descripteurs   (+ descripteurs : CCCD, user desc, presentation format…)
 python ble_tools.py audit gatt AC:EB:E6:DA:26:8A 0x29 0x2b   (seulement ces handles)
 python ble_tools.py audit appairage AC:EB:E6:DA:26:8A   (audit → appairage SMP → ré-audit)
 python ble_tools.py audit ecriture AC:EB:E6:DA:26:8A 0x2b --probe-data test   (probe d'écriture, handles obligatoires)
@@ -556,7 +557,15 @@ n'écrit que si on fournit `--probe-data`.
 | `--ecrire-tout` | Forcer le niveau `ecriture` sur **toutes** les caractéristiques (dangereux) |
 | `-t, --timeout` | Durée du scan pour les niveaux `passif`/`actif` (défaut : 8 s) |
 | `--values` | Afficher les valeurs lues (par défaut, seulement l'accès et la taille) |
+| `--descripteurs` | Niveau `gatt` : auditer aussi les **descripteurs** de chaque caractéristique |
 | `--json` | Sortie JSON par niveau (bannières et `[INFO]` partent sur stderr) |
+
+Avec `--descripteurs`, le niveau `gatt` énumère et lit (lecture seule) les
+descripteurs de chaque caractéristique et les décode : **CCCD** (`0x2902` —
+notifications/indications on/off), **User Description** (`0x2901` — texte, montré
+seulement avec `--values`), **Presentation Format** (`0x2904` — type, exposant,
+unité) et **Extended Properties** (`0x2900`). En JSON, ils apparaissent sous la
+clé `gatt_descripteurs` (la clé `gatt` des caractéristiques reste inchangée).
 
 **Ce que l'audit ne voit pas.** Le *mode* d'appairage (Just Works / Passkey,
 Legacy / Secure Connections, taille de clé) se négocie dans **SMP**, sous le

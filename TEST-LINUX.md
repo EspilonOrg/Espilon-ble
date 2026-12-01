@@ -65,6 +65,10 @@ Cible de référence : BLE CTF ESP32 — MAC `AC:EB:E6:DA:26:8A`, nom `BLECTF_26
 - [x] `python ble_tools.py audit gatt AC:EB:E6:DA:26:8A --json` → JSON par niveau
       bien formé ; bannières/`[INFO]` sur **stderr** (stdout = JSON pur)
       *(validé matériel 2026-12-01 : stdout = JSON valide (clé `gatt`), bannières stderr)*
+- [x] `python ble_tools.py audit gatt AC:EB:E6:DA:26:8A --descripteurs` → section
+      « descripteurs » : CCCD/User Desc/Presentation Format/Ext Props décodés
+      *(validé matériel 2026-12-01 : 5 CCCD sur la cible ; JSON `gatt_descripteurs` ;
+      autres décodeurs en test unitaire)*
 - [ ] `python ble_tools.py audit ecriture AC:EB:E6:DA:26:8A` → **[REFUS]** (pas de
       handle) ; puis `audit ecriture AC:EB:E6:DA:26:8A 0x2b --probe-data test`
       → probe d'écriture sur le handle submit (pas un flag)

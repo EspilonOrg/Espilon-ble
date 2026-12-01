@@ -49,8 +49,13 @@ Vue d'ensemble détaillée (toutes les dimensions, priorités) :
 - [ ] **Infos de pairing SMP** dans `audit appairage` : méthode (Just Works /
       Passkey / Numeric Comp), LE Secure Connections vs Legacy, taille de clé.
       ⇒ dépend de **BlueZ / Linux** (`btmon` ou sniffer ; hors portée bleak/bluepy).
-- [ ] **Audit au niveau descripteur** (pas que les caractéristiques) : étendre
-      `audit gatt` aux descripteurs (CCCD, user desc, presentation format…).
+- [x] **Audit au niveau descripteur** (fait 2026-12-01) : `audit gatt --descripteurs`
+      énumère et lit (lecture seule) les descripteurs de chaque caractéristique et
+      décode CCCD (0x2902), User Description (0x2901), Presentation Format (0x2904),
+      Extended Properties (0x2900). Section « descripteurs » + clé JSON
+      `gatt_descripteurs`. Helpers : `decode_cccd`, `decode_presentation_format`,
+      `decode_ext_properties`, `decode_descriptor`. Validé : 5 CCCD sur la cible +
+      branches en test unitaire. Le texte des User Description est gated par `--values`.
 - [x] **Décodage complet des AD structures** advertising (fait 2026-12-01) :
       `recon <mac>` affiche le **type d'adresse** classifié (public / random
       statique / RPA / NRPA), l'**appearance** décodée, les **UUIDs groupés par
