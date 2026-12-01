@@ -1461,20 +1461,20 @@ async def pair(client, backend="bleak", suggest_reaudit=True):
     if backend == "bluepy":
         print("[INFO] L'appairage n'est pas géré par le backend bluepy. Utilisez le "
               "backend bleak (défaut), ou 'bluetoothctl pair <mac>' sous Linux.")
-        return
+        return None
     try:
         ok = await client.pair()
     except NotImplementedError:
         print("[INFO] Cette plateforme ne gère pas l'appairage via bleak "
               "(essayez 'bluetoothctl' sous Linux).")
-        return
+        return None
     except Exception as e:  # erreurs d'appairage très variables selon l'OS/l'appareil
         print(f"[ÉCHEC] Appairage refusé ou impossible : {e}")
         print("        Causes probables : l'appareil ne demande aucune sécurité "
               "(rien à appairer — cf. « 0 protégée » à l'audit) ; il est déjà "
               "appairé (faites 'unpair' d'abord) ; ou il attend une saisie "
               "(Passkey) à confirmer dans la fenêtre du système.")
-        return
+        return False
     if ok:
         print("[OK] Appairé — le lien est maintenant chiffré." + (
               " Relancez 'audit <mac>' pour comparer ce qui devient accessible."
@@ -1482,6 +1482,7 @@ async def pair(client, backend="bleak", suggest_reaudit=True):
     else:
         print("[INFO] Appairage non confirmé par le système "
               "(peut-être déjà appairé, ou refusé par l'appareil).")
+    return bool(ok)
 
 
 async def unpair(client, backend="bleak"):
@@ -1609,6 +1610,30 @@ def _report_markdown(rep):
     out += [tabulate(arows, headers=["Handle", "Caractéristique", "Annoncé", "Lecture", "Verdict"],
                      tablefmt="github"), ""]
 
+    pr = rep.get("pairing")
+    if pr:
+        out += ["## Appairage (SMP)", ""]
+        if pr["paired"]:
+            out.append("- ✅ Appairage réussi — lien chiffré établi.")
+        elif pr["paired"] is False:
+            out.append("- ❌ Appairage refusé ou échoué.")
+        else:
+            out.append("- ⚠️ Appairage non confirmé par le système.")
+        if not pr["connected_after"]:
+            out.append("- Connexion perdue pendant l'appairage (ré-audit impossible).")
+        if pr["unlocked"]:
+            out.append(f"- ➡️ **{len(pr['unlocked'])}** caractéristique(s) débloquée(s) "
+                       "par le lien chiffré :")
+            out += [f"  - `0x{u['handle']:04x}` ({u['uuid']}) → {u['verdict']}"
+                    for u in pr["unlocked"]]
+        elif pr["connected_after"]:
+            out.append("- Rien de plus après appairage (aucune caractéristique débloquée).")
+        if pr.get("smp"):
+            out += ["", "**SMP (btmon) :**"] + [f"- {ln}" for ln in _smp_summary(pr["smp"])]
+        if pr["paired"]:
+            out.append("\n> ⚠️ `--pair` a appairé l'appareil (bonding). `unpair` pour restaurer.")
+        out.append("")
+
     out += ["## Résumé", "",
             f"- **{s['services']}** services, **{s['characteristics']}** caractéristiques",
             f"- ⚠️ **{s['open']}** accessible(s) en clair, 🔒 **{s['secure']}** "
@@ -1730,6 +1755,42 @@ def _report_html(rep):
                  f"<td><code>{esc(_props_letters(r['properties']))}</code></td><td>{esc(acc)}</td>"
                  f"<td class={sev}>{esc(r['verdict'])}</td></tr>")
     p.append("</tbody></table>")
+
+    # Appairage (si --pair)
+    pr = rep.get("pairing")
+    if pr:
+        p.append("<h2>Appairage (SMP)</h2>")
+        if pr["paired"]:
+            p.append("<p class=sev-secure>✅ Appairage réussi — lien chiffré établi.</p>")
+        elif pr["paired"] is False:
+            p.append("<p class=sev-open>❌ Appairage refusé ou échoué.</p>")
+        else:
+            p.append("<p class=sev-none>⚠️ Appairage non confirmé par le système.</p>")
+        if not pr["connected_after"]:
+            p.append("<p class=sev-none>Connexion perdue pendant l'appairage "
+                     "(ré-audit impossible).</p>")
+        if pr["unlocked"]:
+            p.append(f"<p>➡️ <b>{len(pr['unlocked'])}</b> caractéristique(s) débloquée(s) "
+                     "par le lien chiffré :</p><ul>")
+            for u in pr["unlocked"]:
+                p.append(f"<li><code>0x{u['handle']:04x}</code> ({esc(u['uuid'])}) → "
+                         f"{esc(u['verdict'])}</li>")
+            p.append("</ul>")
+        elif pr["connected_after"]:
+            p.append("<p class=sev-none>Rien de plus après appairage (aucune "
+                     "caractéristique débloquée).</p>")
+        if pr.get("smp"):
+            p.append("<div class=dl>")
+            for ln in _smp_summary(pr["smp"]):
+                k, _, v = ln.partition(":")
+                if v:
+                    p.append(f"<dt>{esc(k.strip())}</dt><dd>{esc(v.strip())}</dd>")
+                else:
+                    p.append(f"<dt></dt><dd>{esc(k.strip())}</dd>")
+            p.append("</div>")
+        if pr["paired"]:
+            p.append("<p class=sub>⚠️ <code>--pair</code> a appairé l'appareil (bonding) ; "
+                     "<code>unpair</code> pour restaurer.</p>")
 
     p.append(f"<footer>{esc(_SMP_NOTE)}</footer></main></body></html>")
     return "".join(p)
@@ -1881,16 +1942,41 @@ def _emit_report(text, output, kind, extra=""):
         print(text)
 
 
+async def _report_pairing(client, args, chars, records_before, show_values):
+    """Appaire l'appareil puis ré-audite : renvoie le bloc 'pairing' du rapport
+    (succès, caractéristiques débloquées par le lien chiffré, SMP si --smp).
+    ⚠️ modifie l'appareil (bonding) — utiliser 'unpair' pour restaurer."""
+    smp = None
+    pair_box = {}
+
+    async def _do_pair():
+        pair_box["ok"] = await pair(client, backend=args.backend, suggest_reaudit=False)
+
+    if getattr(args, "smp", False):
+        smp = await _capture_smp(args.iface, _do_pair())
+    else:
+        await _do_pair()
+    block = {"attempted": True, "paired": pair_box.get("ok"),
+             "connected_after": client.is_connected, "unlocked": [], "smp": smp}
+    if client.is_connected:
+        _, after = await _audit_pass(client, chars, False, None, show_values)
+        block["unlocked"] = [{"handle": r["handle"], "uuid": r["uuid"], "verdict": r["verdict"]}
+                             for r in _pair_opened(records_before, after)]
+    return block
+
+
 async def report(client, args, adv):
     """Rapport consolidé d'un appareil : advertising (pré-scan) + structure GATT
-    + audit d'accès (lecture seule). N'écrit rien sur l'appareil. Par défaut,
-    n'inclut aucune valeur lue (--values pour les ajouter). Avec --diff, compare
-    à un rapport JSON antérieur au lieu d'afficher le rapport complet."""
+    + audit d'accès. Lecture seule PAR DÉFAUT (n'écrit rien, n'appaire pas) ; avec
+    --pair il appaire réellement puis ré-audite. Par défaut n'inclut aucune valeur
+    lue (--values pour les ajouter). Avec --diff, compare à un rapport JSON antérieur."""
     show_values = getattr(args, "values", False)
     chars = [c for svc in client.services for c in svc.characteristics]
     _, records = await _audit_pass(client, chars, False, None, show_values)
     rep = _report_build(args.mac, adv, _gatt_structure(client), records,
                         getattr(client, "mtu_size", None))
+    if getattr(args, "pair", False) and not getattr(args, "diff", None):
+        rep["pairing"] = await _report_pairing(client, args, chars, records, show_values)
 
     baseline = getattr(args, "diff", None)
     if baseline:
@@ -2387,6 +2473,11 @@ def build_parser():
     report_p.add_argument("--values", action="store_true", help="Inclure les valeurs lues (⚠️ peut révéler des flags CTF)")
     report_p.add_argument("--active", action="store_true",
                           help="Pré-scan advertising actif (SCAN_REQ) ; par défaut passif. bleak seulement.")
+    report_p.add_argument("--pair", action="store_true",
+                          help="Appairer (SMP) puis ré-auditer, et inclure la section Appairage "
+                               "(⚠️ N'EST PLUS lecture seule : crée un bonding ; 'unpair' pour restaurer)")
+    report_p.add_argument("--smp", action="store_true",
+                          help="Avec --pair : capturer le SMP via btmon (méthode, SC/Legacy, taille de clé ; sudo+Linux)")
     report_p.add_argument("--diff", metavar="BASELINE.json", help="Comparer à un rapport JSON antérieur (report --json) et afficher les changements (code de sortie 2 si différences)")
 
     shell_p = sub.add_parser("shell", help="Session interactive : une seule connexion pour plusieurs commandes")

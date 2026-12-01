@@ -719,9 +719,10 @@ GATT** (services, caractéristiques, descripteurs) → **audit d'accès** (lectu
 réelle vs annoncée, codes ATT). Il produit un document **Markdown** (défaut),
 **JSON** ou **HTML**, idéal comme empreinte d'un appareil ou base de comparaison.
 
-**Lecture seule** : il n'écrit jamais sur l'appareil, n'appaire pas, et
-**n'inclut aucune valeur lue par défaut** (seulement la longueur et le verdict
-d'accès) — donc pas de spoiler sur un CTF.
+**Lecture seule par défaut** : il n'écrit jamais sur l'appareil, n'appaire pas,
+et **n'inclut aucune valeur lue par défaut** (seulement la longueur et le verdict
+d'accès) — donc pas de spoiler sur un CTF. (Exception : `--pair`, ci-dessous,
+appaire réellement.)
 
 ```
 python ble_tools.py report AC:EB:E6:DA:26:8A                 # Markdown sur la sortie standard
@@ -740,7 +741,17 @@ python ble_tools.py report AC:EB:E6:DA:26:8A --diff base.json     # 2. quoi a ch
 | `-t, --timeout <s>` | Durée du pré-scan advertising (défaut : 8 s) |
 | `--no-scan` | Sauter le pré-scan (pas de section advertising) |
 | `--values` | Inclure les valeurs lues — ⚠️ **peut révéler des flags CTF** |
+| `--pair` | Appairer (SMP) puis ré-auditer ; ajoute la section Appairage — ⚠️ **crée un bonding** |
+| `--smp` | Avec `--pair` : capturer le SMP via `btmon` (sudo + Linux) |
 | `--diff <baseline.json>` | Comparer à un rapport JSON antérieur au lieu d'afficher le rapport |
+
+**`--pair` (appairage dans le rapport).** Ajoute au rapport une section
+**Appairage (SMP)** : il appaire l'appareil, ré-audite, et liste les
+caractéristiques **débloquées par le lien chiffré** (comme `audit appairage`).
+Avec `--smp`, il capture aussi le mode SMP via `btmon` (méthode / SC-vs-Legacy /
+taille de clé ; lancer avec `sudo`, cf. [`audit`](#audit--escalade-par-niveaux)).
+⚠️ `--pair` **n'est plus lecture seule** : il crée un **bonding** — `unpair`
+pour restaurer l'état initial.
 
 Le JSON contient `target` (advertising), `gatt.services[]`, `audit[]` (mêmes
 enregistrements que `audit --json`) et `summary` — directement exploitable pour

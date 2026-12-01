@@ -97,7 +97,11 @@ Vue d'ensemble détaillée (toutes les dimensions, priorités) :
       inline, thème clair/sombre auto), mêmes sections que le MD + enrichi (type
       d'adresse classifié, UUIDs par largeur, verdicts colorés). Helpers
       `_report_html`, `_REPORT_CSS`. Validé : HTML bien formé sur la cible.
-- [ ] `report --pair` : inclure un `audit appairage` dans le rapport consolidé.
+- [x] `report --pair` (fait 2026-12-01) : appaire puis ré-audite, ajoute une
+      section « Appairage (SMP) » au rapport (md/json/html) avec les chars
+      débloquées par le lien chiffré ; `--smp` optionnel (capture btmon). ⚠️
+      `--pair` n'est plus lecture seule (bonding). `pair()` renvoie désormais un
+      bool. Helper `_report_pairing`. Validé : section « refusé » sur la cible.
 - [ ] `listen` multi-caractéristiques en une session.
 
 **P3 / ultérieur :**
