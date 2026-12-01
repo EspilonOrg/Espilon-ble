@@ -104,9 +104,11 @@ Priorités : **P1** cœur de l'audit · **P2** confort/profondeur · **P3** avan
 | Capacité | État | Cmd / piste |
 |---|---|---|
 | JSON sur `audit` | ✅ | `audit --json` |
-| **Rapport device consolidé** (recon+info+audit+pairing) | ⬜ P1 | `report <mac>` → MD/JSON |
-| Export Markdown / HTML lisible | ⬜ P2 | `report --format md` |
-| Baseline + comparaison dans le temps | ⬜ P1 | voir C (diff) |
+| **Rapport device consolidé** (advertising+GATT+audit) | ✅ | `report <mac>` (MD/JSON, lecture seule) |
+| Export Markdown lisible | ✅ | `report --format md` |
+| Export HTML | ⬜ P2 | `report --format html` |
+| Rapport incluant `audit --pair` | ⬜ P2 | `report --pair` |
+| Baseline + comparaison dans le temps | ⬜ P1 | voir C (diff) ; `report --json` sert de baseline |
 
 ## J. Hors scope « client GATT » (🔧 matériel / outils tiers)
 
@@ -123,17 +125,21 @@ Priorités : **P1** cœur de l'audit · **P2** confort/profondeur · **P3** avan
 
 ## Prochaines étapes suggérées (ordre)
 
-1. **P1 — `report <mac>`** : commande qui enchaîne recon + info(+desc) + audit
-   (+ audit --pair en option) et sort un JSON/MD consolidé. Rend l'analyse
-   « complète » reproductible et testable d'un coup.
-2. **P1 — baseline/diff** (`audit --diff`) : rejouer un audit et pointer les
-   changements (régression firmware, avant/après pairing).
-3. **P1 — décodage advertising + type d'adresse** (section A) : socle de la
-   reconnaissance.
+1. ✅ **`report <mac>`** (fait) — advertising + GATT + audit en MD/JSON, lecture
+   seule. Le JSON sert de baseline pour le diff.
+2. **P1 — baseline/diff** (`audit --diff baseline.json` ou `report --diff`) :
+   rejouer et pointer les changements (régression firmware, avant/après
+   pairing). Testable sous Windows (logique JSON pure).
+3. **P1 — décodage advertising enrichi** (section A) : le type d'adresse et les
+   flags sont déjà dans `report` ; reste le lookup Company ID et le détail des
+   AD structures. *(type d'adresse fin/RPA : mieux côté Linux)*
 4. **P1 — infos de pairing SMP** (méthode, LESC vs legacy, key size) dans
-   `audit --pair`.
-5. **P2** : descripteurs dans `audit`, nommage UUID, multi-`listen`, bornes de
-   `brute`, params de connexion.
+   `audit --pair`. *(dépend de BlueZ ⇒ Linux)*
+5. **P2** : descripteurs audités (pas que listés), multi-`listen`, bornes de
+   `brute`, `report --format html`, `report --pair`.
+
+> Repère plateforme : #2 et une partie de #3 se font **sous Windows** (contre
+> le vrai appareil) ; #4 et le type d'adresse fin demandent **Linux/BlueZ**.
 
 > Garde-fou CTF : tout développement se teste sur handles **non-challenge**
 > (`0x29`, `0x2b`) ou en lecture seule (`recon`/`info`/`listen`/`audit`).

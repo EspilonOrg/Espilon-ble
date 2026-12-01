@@ -901,6 +901,135 @@ async def unpair(client, backend="bleak"):
           "[INFO] Rien à dés-appairer (aucun appairage existant).")
 
 
+# ------------------------------------------------------- rapport consolidé
+
+def _gatt_structure(client):
+    """Structure GATT (services / caractéristiques / descripteurs) SANS lire
+    aucune valeur : uniquement handles, UUID et propriétés annoncées."""
+    services = []
+    for svc in client.services:
+        chars = []
+        for ch in svc.characteristics:
+            chars.append({
+                "handle": ch.handle, "value_handle": ch.handle + 1,
+                "uuid": str(ch.uuid), "name": uuid_label(ch.uuid),
+                "properties": sorted(set(ch.properties)),
+                "descriptors": [{"handle": d.handle, "uuid": str(d.uuid),
+                                 "name": uuid_label(d.uuid)} for d in ch.descriptors],
+            })
+        services.append({"uuid": str(svc.uuid), "name": uuid_label(svc.uuid),
+                         "handle": getattr(svc, "handle", None), "characteristics": chars})
+    return services
+
+
+def _report_build(mac, adv, services_data, audit_records, mtu):
+    """Assemble le dict rapport (advertising + structure + accès)."""
+    target = {"mac": mac.upper(), "name": None, "addr_type": None, "connectable": None,
+              "rssi": None, "tx_power": None, "flags": None,
+              "service_uuids": [], "manufacturer_data": {}, "service_data": {}}
+    if adv is not None:
+        target.update({
+            "name": adv["name"], "addr_type": adv["addr_type"],
+            "connectable": adv["connectable"], "rssi": adv["rssi"],
+            "tx_power": adv["tx_power"],
+            "flags": decode_ble_flags(adv["flags"]) if adv["flags"] is not None else None,
+            "service_uuids": [str(u) for u in dict.fromkeys(adv["service_uuids"])],
+            "manufacturer_data": {f"0x{cid:04x}": bytes(d).hex()
+                                  for cid, d in adv["manufacturer_data"].items()},
+            "service_data": {str(u): bytes(d).hex() for u, d in adv["service_data"].items()},
+        })
+    opens = sum(1 for r in audit_records if r["severity"] == "open")
+    secs = sum(1 for r in audit_records if r["severity"] == "secure")
+    nchar = sum(len(s["characteristics"]) for s in services_data)
+    return {
+        "generated_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+        "tool": "ble_tools report",
+        "target": target,
+        "gatt": {"services": services_data},
+        "audit": audit_records,
+        "summary": {"services": len(services_data), "characteristics": nchar,
+                    "open": opens, "secure": secs, "mtu": mtu},
+    }
+
+
+def _props_letters(props):
+    return " ".join(PROP_ABBR[p] for p in PROP_ABBR if p in props) or "-"
+
+
+def _report_markdown(rep):
+    t, s = rep["target"], rep["summary"]
+    out = [f"# Rapport BLE — {t['name'] or '<inconnu>'} ({t['mac']})",
+           f"_Généré le {rep['generated_at']} par {rep['tool']}_", "",
+           "## Appareil (advertising)", ""]
+    adv_rows = [
+        ["Nom", t["name"] or "—"],
+        ["Type d'adresse", t["addr_type"] or "—"],
+        ["Connectable", "—" if t["connectable"] is None else t["connectable"]],
+        ["RSSI", "—" if t["rssi"] is None else f"{t['rssi']} dBm"],
+        ["TX power", "—" if t["tx_power"] is None else t["tx_power"]],
+        ["Flags", ", ".join(t["flags"]) if t["flags"] else "—"],
+        ["Services (adv)", ", ".join(t["service_uuids"]) or "—"],
+        ["MTU négociée", s["mtu"] if s["mtu"] is not None else "—"],
+    ]
+    for cid, hexd in t["manufacturer_data"].items():
+        adv_rows.append([f"Manufacturer {cid}", hexd])
+    out += [tabulate(adv_rows, headers=["Champ", "Valeur"], tablefmt="github"), ""]
+
+    out += ["## GATT (structure)", ""]
+    for svc in rep["gatt"]["services"]:
+        out += [f"### {svc['name']}", f"`{svc['uuid']}`", ""]
+        rows = [[f"0x{ch['handle']:04x}", ch["name"], _props_letters(ch["properties"]),
+                 ", ".join(d["name"] for d in ch["descriptors"]) or "—"]
+                for ch in svc["characteristics"]]
+        out += [tabulate(rows, headers=["Handle", "Caractéristique", "Props", "Descripteurs"],
+                         tablefmt="github"), ""]
+
+    out += ["## Audit d'accès (lecture seule)", ""]
+    arows = []
+    for r in rep["audit"]:
+        rd = r["read"]
+        if rd is None:
+            acc = "—"
+        elif rd["ok"]:
+            acc = f"✓ en clair ({rd['length']} o)"
+        elif rd.get("att_code") is not None:
+            acc = f"0x{rd['att_code']:02x} {rd['att_name']}"
+        else:
+            acc = "erreur"
+        arows.append([f"0x{r['handle']:04x}", uuid_label(r["uuid"]),
+                      _props_letters(r["properties"]), acc, r["verdict"]])
+    out += [tabulate(arows, headers=["Handle", "Caractéristique", "Annoncé", "Lecture", "Verdict"],
+                     tablefmt="github"), ""]
+
+    out += ["## Résumé", "",
+            f"- **{s['services']}** services, **{s['characteristics']}** caractéristiques",
+            f"- ⚠️ **{s['open']}** accessible(s) en clair, 🔒 **{s['secure']}** "
+            "protégée(s) par la sécurité du lien",
+            f"- MTU négociée : **{s['mtu'] if s['mtu'] is not None else '?'}**",
+            "", f"> {_SMP_NOTE}"]
+    return "\n".join(out)
+
+
+async def report(client, args, adv):
+    """Rapport consolidé d'un appareil : advertising (pré-scan) + structure GATT
+    + audit d'accès (lecture seule). N'écrit rien sur l'appareil. Par défaut,
+    n'inclut aucune valeur lue (--values pour les ajouter)."""
+    show_values = getattr(args, "values", False)
+    chars = [c for svc in client.services for c in svc.characteristics]
+    _, records = await _audit_pass(client, chars, False, None, show_values)
+    rep = _report_build(args.mac, adv, _gatt_structure(client), records,
+                        getattr(client, "mtu_size", None))
+    text = (json.dumps(rep, indent=2, ensure_ascii=False)
+            if args.format == "json" else _report_markdown(rep))
+    if args.output:
+        with open(args.output, "w", encoding="utf-8") as f:
+            f.write(text + "\n")
+        print(f"[OK] Rapport écrit dans {args.output} "
+              f"({len(records)} caractéristique(s), format {args.format}).")
+    else:
+        print(text)
+
+
 async def run_command(client, args, handle, uuid):
     if args.command == "info":
         await show_info(client, show_all=args.all, show_desc=args.desc, compact=args.compact)
@@ -1283,6 +1412,15 @@ def build_parser():
     unpair_p = sub.add_parser("unpair", help="Supprimer l'appairage/bonding avec l'appareil")
     unpair_p.add_argument("mac")
 
+    report_p = sub.add_parser("report", help="Rapport consolidé d'un appareil : advertising + GATT + audit (lecture seule)")
+    report_p.add_argument("mac")
+    report_p.add_argument("--format", choices=["md", "json"], default="md", help="Format de sortie (défaut : md)")
+    report_p.add_argument("--json", action="store_const", const="json", dest="format", help="Raccourci pour --format json")
+    report_p.add_argument("-o", "--output", help="Écrire le rapport dans un fichier au lieu de la sortie standard")
+    report_p.add_argument("-t", "--timeout", type=float, default=8, help="Durée du pré-scan advertising en s (défaut : 8 ; 0 avec --no-scan)")
+    report_p.add_argument("--no-scan", action="store_true", help="Sauter le pré-scan advertising (plus rapide, pas de section advertising)")
+    report_p.add_argument("--values", action="store_true", help="Inclure les valeurs lues (⚠️ peut révéler des flags CTF)")
+
     shell_p = sub.add_parser("shell", help="Session interactive : une seule connexion pour plusieurs commandes")
     shell_p.add_argument("mac")
 
@@ -1306,11 +1444,27 @@ async def main(args):
                        backend=args.backend, iface=args.iface)
         return
 
+    # report : pré-scan advertising (avant connexion) pour la section "Appareil"
+    report_adv = None
+    if args.command == "report" and not args.no_scan:
+        print(f"Pré-scan advertising ({args.timeout}s)...")
+        try:
+            if args.backend == "bluepy":
+                found = await load_bluepy().scan(args.timeout, args.iface)
+            else:
+                found = await scan_bleak(args.timeout, adapter_kw)
+            report_adv = next((e for e in found if e["address"] == args.mac.upper()), None)
+            if report_adv is None:
+                print(f"[INFO] {args.mac} absent du pré-scan : section advertising vide "
+                      "(l'appareil est peut-être déjà connecté, ou hors de portée en advertising).")
+        except Exception as e:  # le scan ne doit pas bloquer le rapport
+            print(f"[INFO] Pré-scan impossible ({e}) : section advertising vide.")
+
     handle = getattr(args, "hex_handle", None)
     if handle is None:
         handle = getattr(args, "handle", None)
     uuid = getattr(args, "uuid", None)
-    if args.command not in ("info", "shell", "audit", "pair", "unpair") and handle is None and uuid is None:
+    if args.command not in ("info", "shell", "audit", "pair", "unpair", "report") and handle is None and uuid is None:
         print("[ERROR] Indiquez un handle (positionnel ou --hex) ou --uuid.")
         sys.exit(1)
 
@@ -1335,6 +1489,8 @@ async def main(args):
 
         if args.command == "shell":
             await shell(client, args.mac, backend=args.backend)
+        elif args.command == "report":
+            await report(client, args, report_adv)
         else:
             await run_command(client, args, handle, uuid)
 

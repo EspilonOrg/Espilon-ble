@@ -33,6 +33,7 @@ couverture d'un audit BLE complet + roadmap) et
   - [audit : accès réel et protections](#audit--accès-réel-et-protections)
   - [pair / unpair : appairage](#pair--unpair--appairage)
   - [shell : session interactive](#shell--session-interactive)
+  - [report : rapport consolidé](#report--rapport-consolidé)
   - [doctor : diagnostiquer l'environnement](#doctor--diagnostiquer-lenvironnement)
 - [Handles : bleak vs gatttool](#handles--bleak-vs-gatttool)
 - [Désigner une cible](#désigner-une-cible)
@@ -121,6 +122,7 @@ bleak n'est alors pas obligatoire : sans lui, seul `--backend bluepy` marche.
 | `audit` | Tester l'accès réel à chaque caractéristique et classer la réponse ATT (clair vs protégé) | Oui |
 | `pair` / `unpair` | Appairer (SMP) pour chiffrer le lien, ou supprimer l'appairage ; à encadrer de deux `audit` pour comparer | Oui |
 | `shell` | Session interactive : `info`, `read`, `write`, `listen`, `brute`, `audit`, `pair`, `unpair` sur une seule connexion | Oui (une seule) |
+| `report` | Rapport consolidé d'un appareil (advertising + GATT + audit) en Markdown ou JSON, lecture seule | Oui |
 | `doctor` | Diagnostiquer l'environnement (Python, backends, BlueZ, service, adaptateur) | Non (ne se connecte à rien) |
 
 En ligne de commande, chaque commande qui se connecte ouvre **sa propre
@@ -583,6 +585,36 @@ Commandes propres au shell :
   `[ERREUR] ...` et la session continue.
 - Les guillemets fonctionnent pour les valeurs avec espaces : `write 0x2b -d "a b"`.
 - Si la connexion tombe, le shell le signale et s'arrête : relancer la commande.
+
+### report : rapport consolidé
+
+`report` enchaîne en une commande : **pré-scan advertising** → **structure
+GATT** (services, caractéristiques, descripteurs) → **audit d'accès** (lecture
+réelle vs annoncée, codes ATT). Il produit un document **Markdown** (défaut) ou
+**JSON**, idéal comme empreinte d'un appareil ou base de comparaison.
+
+**Lecture seule** : il n'écrit jamais sur l'appareil, n'appaire pas, et
+**n'inclut aucune valeur lue par défaut** (seulement la longueur et le verdict
+d'accès) — donc pas de spoiler sur un CTF.
+
+```
+python ble_tools.py report AC:EB:E6:DA:26:8A                 # Markdown sur la sortie standard
+python ble_tools.py report AC:EB:E6:DA:26:8A -o device.md    # écrit dans un fichier
+python ble_tools.py report AC:EB:E6:DA:26:8A --json -o d.json # format JSON
+python ble_tools.py report AC:EB:E6:DA:26:8A --no-scan        # sans pré-scan (plus rapide)
+```
+
+| Option | Rôle |
+|---|---|
+| `--format md\|json` | Format de sortie (`--json` = raccourci pour `--format json`) |
+| `-o, --output <fichier>` | Écrire dans un fichier au lieu de la sortie standard |
+| `-t, --timeout <s>` | Durée du pré-scan advertising (défaut : 8 s) |
+| `--no-scan` | Sauter le pré-scan (pas de section advertising) |
+| `--values` | Inclure les valeurs lues — ⚠️ **peut révéler des flags CTF** |
+
+Le JSON contient `target` (advertising), `gatt.services[]`, `audit[]` (mêmes
+enregistrements que `audit --json`) et `summary` — directement exploitable pour
+un diff ou un rapport. Les valeurs ne sont présentes **que** si `--values`.
 
 ### doctor : diagnostiquer l'environnement
 
