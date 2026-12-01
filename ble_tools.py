@@ -771,6 +771,51 @@ def _json_probe(res, show_values):
     return out
 
 
+async def pair(client, backend="bleak"):
+    """Lance l'appairage SMP. La négociation (Just Works / Passkey / LE Secure
+    Connections) est gérée par l'appareil et le système ; on rapporte le résultat.
+    Une fois appairé, le lien est chiffré : relancer 'audit' montre ce qui devient
+    accessible."""
+    if backend == "bluepy":
+        print("[INFO] L'appairage n'est pas géré par le backend bluepy. Utilisez le "
+              "backend bleak (défaut), ou 'bluetoothctl pair <mac>' sous Linux.")
+        return
+    try:
+        ok = await client.pair()
+    except NotImplementedError:
+        print("[INFO] Cette plateforme ne gère pas l'appairage via bleak "
+              "(essayez 'bluetoothctl' sous Linux).")
+        return
+    except Exception as e:  # erreurs d'appairage très variables selon l'OS/l'appareil
+        print(f"[ÉCHEC] Appairage refusé ou impossible : {e}")
+        return
+    if ok:
+        print("[OK] Appairé — le lien est maintenant chiffré. Relancez "
+              "'audit <mac>' pour comparer ce qui devient accessible.")
+    else:
+        print("[INFO] Appairage non confirmé par le système "
+              "(peut-être déjà appairé, ou refusé par l'appareil).")
+
+
+async def unpair(client, backend="bleak"):
+    """Supprime l'appairage/bonding avec l'appareil."""
+    if backend == "bluepy":
+        print("[INFO] Le dés-appairage n'est pas géré par le backend bluepy. Utilisez "
+              "'bluetoothctl remove <mac>' sous Linux.")
+        return
+    try:
+        ok = await client.unpair()
+    except NotImplementedError:
+        print("[INFO] Cette plateforme ne gère pas le dés-appairage via bleak "
+              "(essayez 'bluetoothctl' sous Linux).")
+        return
+    except Exception as e:
+        print(f"[ÉCHEC] Dés-appairage impossible : {e}")
+        return
+    print("[OK] Dés-appairé." if ok else
+          "[INFO] Rien à dés-appairer (aucun appairage existant).")
+
+
 async def run_command(client, args, handle, uuid):
     if args.command == "info":
         await show_info(client, show_all=args.all, show_desc=args.desc, compact=args.compact)
@@ -791,6 +836,10 @@ async def run_command(client, args, handle, uuid):
                     probe_write=args.probe_write or args.probe_write_all,
                     probe_write_all=args.probe_write_all, probe_data=args.probe_data,
                     show_values=args.values, as_json=args.json)
+    elif args.command == "pair":
+        await pair(client, backend=args.backend)
+    elif args.command == "unpair":
+        await unpair(client, backend=args.backend)
 
 
 async def stop_notify_quietly(client, char):
@@ -828,6 +877,8 @@ Commandes (même syntaxe que l'outil, sans l'adresse MAC) :
   listen <handle> [-t SECONDES]
   brute <handle> [-r A-B] [-b N] [-w FICHIER] [--check H] [--match REGEX] [--stop] [-q]
   audit [handles...] [--probe-write] [--probe-write-all] [--probe-data D] [--values] [--json]
+  pair                appairer (chiffrer le lien), puis relancer 'audit' pour comparer
+  unpair              supprimer l'appairage
   mtu                 MTU négociée
   help                cette aide (ou <commande> -h)
   quit / exit         se déconnecter et quitter
@@ -851,6 +902,8 @@ def build_shell_parser():
     add_target(brute_p)
     add_brute_args(brute_p)
     add_audit_args(sub.add_parser("audit", prog="audit"))
+    sub.add_parser("pair", prog="pair")
+    sub.add_parser("unpair", prog="unpair")
     return parser
 
 
@@ -894,7 +947,7 @@ async def shell(client, mac):
         handle = args.hex_handle if getattr(args, "hex_handle", None) is not None \
             else getattr(args, "handle", None)
         uuid = getattr(args, "uuid", None)
-        if args.command not in ("info", "audit") and handle is None and uuid is None:
+        if args.command not in ("info", "audit", "pair", "unpair") and handle is None and uuid is None:
             print("[ERREUR] Indiquez un handle (positionnel ou --hex) ou --uuid.")
             continue
         try:
@@ -1014,6 +1067,12 @@ def build_parser():
     audit_p.add_argument("mac")
     add_audit_args(audit_p)
 
+    pair_p = sub.add_parser("pair", help="Appairer (SMP) : chiffrer le lien pour atteindre les caractéristiques protégées")
+    pair_p.add_argument("mac")
+
+    unpair_p = sub.add_parser("unpair", help="Supprimer l'appairage/bonding avec l'appareil")
+    unpair_p.add_argument("mac")
+
     shell_p = sub.add_parser("shell", help="Session interactive : une seule connexion pour plusieurs commandes")
     shell_p.add_argument("mac")
     return parser
@@ -1039,7 +1098,7 @@ async def main(args):
     if handle is None:
         handle = getattr(args, "handle", None)
     uuid = getattr(args, "uuid", None)
-    if args.command not in ("info", "shell", "audit") and handle is None and uuid is None:
+    if args.command not in ("info", "shell", "audit", "pair", "unpair") and handle is None and uuid is None:
         print("[ERROR] Indiquez un handle (positionnel ou --hex) ou --uuid.")
         sys.exit(1)
 

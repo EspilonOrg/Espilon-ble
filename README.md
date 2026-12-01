@@ -27,6 +27,7 @@ périphérique BLE.
   - [listen : écouter les notifications](#listen--écouter-les-notifications)
   - [brute : essayer une plage de valeurs](#brute--essayer-une-plage-de-valeurs)
   - [audit : accès réel et protections](#audit--accès-réel-et-protections)
+  - [pair / unpair : appairage](#pair--unpair--appairage)
   - [shell : session interactive](#shell--session-interactive)
 - [Handles : bleak vs gatttool](#handles--bleak-vs-gatttool)
 - [Désigner une cible](#désigner-une-cible)
@@ -78,7 +79,8 @@ bleak n'est alors pas obligatoire : sans lui, seul `--backend bluepy` marche.
 | `listen` | S'abonner aux notifications / indications | Oui |
 | `brute` | Essayer toutes les valeurs d'une plage (ou d'une wordlist) et résumer les réponses obtenues | Oui (une seule) |
 | `audit` | Tester l'accès réel à chaque caractéristique et classer la réponse ATT (clair vs protégé) | Oui |
-| `shell` | Session interactive : `info`, `read`, `write`, `listen`, `brute`, `audit` sur une seule connexion | Oui (une seule) |
+| `pair` / `unpair` | Appairer (SMP) pour chiffrer le lien, ou supprimer l'appairage ; à encadrer de deux `audit` pour comparer | Oui |
+| `shell` | Session interactive : `info`, `read`, `write`, `listen`, `brute`, `audit`, `pair`, `unpair` sur une seule connexion | Oui (une seule) |
 
 En ligne de commande, chaque commande qui se connecte ouvre **sa propre
 connexion**, fait son travail puis se déconnecte. Compter environ 1 à 3
@@ -120,6 +122,7 @@ python ble_tools.py --no-cache info AC:EB:E6:DA:26:8A
 | Plateformes | Windows, Linux, macOS | **Linux uniquement** (refusé ailleurs) |
 | Choisir la MTU (`--mtu`) | ❌ négociée par le système | ✅ |
 | Notifications non annoncées | ❌ ignorées | ✅ reçues par `listen` / `write --listen` |
+| Appairage (`pair` / `unpair`) | ✅ | ❌ (passer par `bluetoothctl`) |
 | Droits | aucun | `sudo` pour `recon` (scan) ; la connexion marche sans |
 
 ```
@@ -130,8 +133,9 @@ python3 ble_tools.py --backend bluepy shell AC:EB:E6:DA:26:8A
 ```
 
 Toutes les commandes (`recon`, `info`, `read`, `write`, `listen`, `brute`,
-`shell`) et les handles (déclaration ou valeur) marchent de la même façon avec
-les deux backends.
+`audit`, `shell`) et les handles (déclaration ou valeur) marchent de la même
+façon avec les deux backends. Seul `pair` / `unpair` est réservé à bleak
+(l'appairage bluepy passe par `bluetoothctl`).
 
 Avec bluepy, la connexion essaie d'abord une adresse publique, puis
 aléatoire. Pour `listen` sur une caractéristique sans `N` / `I`, aucun
@@ -458,6 +462,32 @@ avec `btmon` (BlueZ) ou un sniffer (nRF52840 / Sniffle). Le type d'adresse
 
 ---
 
+### pair / unpair : appairage
+
+```
+python ble_tools.py audit  AC:EB:E6:DA:26:8A        (avant : ce qui est accessible en clair)
+python ble_tools.py pair   AC:EB:E6:DA:26:8A        (appairer → lien chiffré)
+python ble_tools.py audit  AC:EB:E6:DA:26:8A        (après : ce qui s'ouvre une fois appairé)
+python ble_tools.py unpair AC:EB:E6:DA:26:8A        (revenir à l'état non appairé)
+```
+
+`pair` lance l'appairage **SMP** : l'appareil et le système négocient la méthode
+(Just Works / Passkey / LE Secure Connections) et, en cas de succès, le lien
+devient chiffré. C'est le complément d'[`audit`](#audit--accès-réel-et-protections) :
+on audite une première fois (quelles caractéristiques répondent `🔒 protégé`),
+on appaire, puis on ré-audite pour voir lesquelles s'ouvrent une fois le lien
+chiffré. `unpair` supprime l'appairage/bonding et revient à l'état de départ.
+
+- **Backend.** L'appairage passe par **bleak** (défaut, Windows et Linux). Avec
+  `--backend bluepy`, l'outil ne le gère pas et renvoie vers `bluetoothctl`.
+- **Ce que l'outil ne fait pas.** La saisie d'un code (Passkey), la confirmation
+  d'une invite système ou le choix de la méthode restent gérés par l'OS et
+  l'appareil : l'outil lance l'appairage et rapporte seulement le résultat
+  (`[OK]`, `[INFO]` non confirmé, ou `[ÉCHEC]`). Le *mode* exact négocié reste,
+  comme pour l'audit, hors de portée de bleak (voir `btmon` / un sniffer).
+
+---
+
 ### shell : session interactive
 
 ```
@@ -465,7 +495,7 @@ python ble_tools.py shell AC:EB:E6:DA:26:8A
 ```
 
 Se connecte **une seule fois** puis affiche une invite où l'on tape les
-commandes `info`, `read`, `write`, `listen`, `brute` et `audit`, avec la même syntaxe qu'en
+commandes `info`, `read`, `write`, `listen`, `brute`, `audit`, `pair` et `unpair`, avec la même syntaxe qu'en
 ligne de commande mais **sans l'adresse MAC**. Chaque commande s'exécute dans
 la connexion déjà ouverte : quelques dizaines de millisecondes au lieu de
 1 à 3 secondes.
