@@ -1,0 +1,77 @@
+# Checklist — test réel sous Linux (avec adaptateur Bluetooth)
+
+Ce que WSL **ne peut pas** couvrir (pas de contrôleur BT) et qu'il faut valider
+sur une vraie machine Linux avec un adaptateur Bluetooth 4.0+ allumé.
+
+Cible de référence : BLE CTF ESP32 — MAC `AC:EB:E6:DA:26:8A`, nom `BLECTF_268A`.
+
+> ⚠️ **Pas de spoil du CTF.** Pour tout ce qui écrit/teste sur la cible, se
+> limiter aux handles **non-challenge** : `0x29` (score) et `0x2b` (submit).
+> `recon`, `info`, `listen` et `audit` en lecture seule sont OK partout.
+> Ne jamais lire/divulguer la valeur d'un handle de flag.
+
+---
+
+## 0. Environnement
+
+- [ ] `./install.sh --dry-run` → vérifie et n'installe rien, résumé cohérent
+- [ ] `./install.sh` → crée `.venv/`, installe bleak, confirmations `[y/N]` OK
+- [ ] `python ble_tools.py doctor` → **tout `✓`**, code sortie `0`
+      (sinon suivre les messages : `bluez`, `systemctl enable --now bluetooth`,
+      `rfkill unblock bluetooth`, groupe `bluetooth`)
+- [ ] `echo $?` après un `doctor` sur machine **sans** adaptateur → `1` (bloquant)
+
+## 1. Backend bleak (défaut) — sans root
+
+- [ ] `python ble_tools.py recon` → l'ESP32 apparaît (`BLECTF_268A`)
+- [ ] `python ble_tools.py recon AC:EB:E6:DA:26:8A` → détail des annonces
+- [ ] `python ble_tools.py info AC:EB:E6:DA:26:8A` → table GATT (services, chars, props)
+- [ ] `python ble_tools.py read AC:EB:E6:DA:26:8A 0x29` → lit le score
+- [ ] `python ble_tools.py listen AC:EB:E6:DA:26:8A <handle notif>` → notifications reçues
+- [ ] `python ble_tools.py write AC:EB:E6:DA:26:8A 0x2b -d "test"` → écriture acceptée
+      (handle submit, pas un flag)
+
+## 2. audit (accès réel vs annoncé)
+
+- [ ] `python ble_tools.py audit AC:EB:E6:DA:26:8A` → chaque char classée
+      (clair / protégé, mapping erreurs ATT : 0x05, 0x08, 0x0c, 0x0f)
+- [ ] `audit --json` → JSON bien formé, exploitable
+
+## 3. audit --pair (appairage SMP, bleak uniquement)
+
+- [ ] `python ble_tools.py audit --pair AC:EB:E6:DA:26:8A`
+      → avant / appairage / après / diff des chars débloquées
+- [ ] `python ble_tools.py unpair AC:EB:E6:DA:26:8A` → revient à l'état non appairé
+- [ ] `python ble_tools.py audit --pair --backend bluepy <mac>`
+      → **refus enrichi** (recette `bluetoothctl`), pas de crash
+
+## 4. Backend bluepy (optionnel, bas niveau)
+
+- [ ] `./install.sh --with-bluepy` → compile `bluepy-helper` (libglib2.0-dev),
+      `setcap` appliqué
+- [ ] `python ble_tools.py doctor --backend bluepy` → `bluepy présent ✓`
+- [ ] `python ble_tools.py --backend bluepy info AC:EB:E6:DA:26:8A` → table GATT
+      (vérifier le mapping handles bleak vs gatttool)
+- [ ] `python ble_tools.py --backend bluepy read AC:EB:E6:DA:26:8A 0x29`
+
+## 5. Packaging global (pipx)
+
+- [ ] `pipx install .` → commande `ble-tools` dispo hors venv
+- [ ] `ble-tools doctor` → identique à la version venv
+- [ ] `pipx install '.[bluepy]'` → tire bluepy (compilation C)
+- [ ] `pipx uninstall ble-tools` → se désinstalle proprement
+
+## 6. Shell interactif & options
+
+- [ ] `python ble_tools.py shell AC:EB:E6:DA:26:8A` → `info`, `read 0x29`,
+      `audit`, `mtu`, `quit` sur une seule connexion
+- [ ] `--spoof-mac` (si `btmgmt` présent) → MAC changée le temps de la commande
+- [ ] `--iface hci1` (si 2e adaptateur) → bonne interface utilisée
+
+---
+
+### Déjà validé sous WSL (ne pas refaire)
+
+- `doctor` branche Linux (messages/codes retour), `py_compile`.
+- Build `pyproject.toml` → wheel + script console `ble-tools`.
+- Résolution des deps (bleak+dbus-fast) et de l'extra `[bluepy]`.
