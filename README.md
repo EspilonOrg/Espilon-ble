@@ -477,10 +477,43 @@ Légende : ★ = réponse différente de la précédente
 | `-q`, `--quiet` | N'afficher que les essais marqués `★`/`✅` ; le résumé reste complet. |
 | `--no-response` | Write without response : plus rapide, sans accusé de réception. |
 | `--delay SECONDES` | Pause entre écriture et relecture, pour un appareil lent (défaut : 0). |
+| `--lengths` | **Mode bornes** : varie la *longueur* du payload au lieu de la valeur. |
+| `--max-len N` | Longueur maximale testée en mode `--lengths` (défaut : 513). |
 
 Compter environ 0,1 s par essai sous Windows (écriture avec réponse + lecture),
 soit ~25 s pour 256 valeurs. `brute` est aussi disponible dans le
 [shell](#shell--session-interactive).
+
+#### `--lengths` : tests de bornes de longueur
+
+Au lieu de balayer des *valeurs*, `--lengths` sonde la **robustesse** d'une
+écriture en variant la **longueur** du payload : `0` (écriture vide), `1`, la
+longueur actuelle, `MTU-3` (max en un seul paquet ATT), juste au-dessus (bascule
+en *long-write*), `= MTU`, `512` (taille max d'un attribut BLE) et `513`
+(au-delà). Chaque longueur est annotée, et l'outil **détecte un crash /
+déconnexion** de l'appareil — révélateur d'un dépassement de buffer.
+
+```
+python ble_tools.py brute AC:EB:E6:DA:26:8A 0x2b --lengths
+python ble_tools.py brute AC:EB:E6:DA:26:8A 0x2b --lengths --max-len 60   (sans l'overflow)
+```
+
+```
+╭──────────────┬──────────────────────────┬───────────╮
+│ Longueur (o) │ Borne                    │ Résultat  │
+├──────────────┼──────────────────────────┼───────────┤
+│ 0            │ écriture vide            │ ✓ accepté │
+│ 20           │ max 1 paquet ATT (MTU-3) │ ✓ accepté │
+│ 512          │ max attribut BLE         │ ✓ accepté │
+│ 513          │ > max attribut (512)     │ 💥 DÉCONNEXION (crash probable) │
+╰──────────────┴──────────────────────────┴───────────╯
+```
+
+⚠️ `--lengths` **écrit réellement** : un handle est obligatoire (pas d'écriture
+de masse) et il faut viser un handle **sûr** (ex. `0x2b` submit), jamais un
+flag. Les longueurs extrêmes (`512`/`513`) peuvent **faire planter** l'appareil
+— `--max-len` plafonne les tests ; baisse-le pour éviter l'overflow, un
+redémarrage de la carte restaure l'état.
 
 Attention : certaines caractéristiques acceptent l'écriture même si elles
 n'annoncent que `R`. Un `brute` dessus écrase la valeur affichée (en RAM :

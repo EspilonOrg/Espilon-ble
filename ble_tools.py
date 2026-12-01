@@ -31,6 +31,11 @@ import subprocess
 import sys
 import tempfile
 import time
+import warnings
+
+# bleak (BlueZ) émet « Using default MTU value » dès qu'on lit client.mtu_size
+# avant la négociation MTU : avertissement cosmétique qui pollue shell/info.
+warnings.filterwarnings("ignore", message="Using default MTU value")
 
 import tabulate as tabulate_module
 from tabulate import tabulate
@@ -862,6 +867,95 @@ async def brute(client, handle, uuid, rng=(0, 255), width=1, wordlist=None, hex_
                    disable_numparse=True))
 
 
+def _length_candidates(mtu, att_single, cur, max_len):
+    """Longueurs d'écriture à sonder aux bornes (dédupliquées, triées, bornées)."""
+    cands = {0, 1, 2, 20, att_single, att_single + 1, mtu, 244, 512, 513}
+    if cur is not None:
+        cands.update({cur, cur + 1})
+    return sorted(n for n in cands if 0 <= n <= max_len)
+
+
+def _length_note(n, mtu, att_single, cur):
+    notes = []
+    if n == 0:
+        notes.append("écriture vide")
+    if cur is not None and n == cur:
+        notes.append("longueur actuelle")
+    if n == att_single:
+        notes.append("max 1 paquet ATT (MTU-3)")
+    elif n == att_single + 1:
+        notes.append("1er octet en long-write")
+    if n == mtu:
+        notes.append("= MTU")
+    if n == 512:
+        notes.append("max attribut BLE")
+    elif n > 512:
+        notes.append("> max attribut (512)")
+    return ", ".join(notes)
+
+
+async def brute_lengths(client, handle, uuid, no_response=False, delay=0.0, max_len=513):
+    """Sonde la robustesse d'une écriture en variant la LONGUEUR du payload
+    (0, 1, MTU-3, >MTU, 512, 513…) plutôt que la valeur. Détecte les erreurs
+    ATT par longueur et un crash/déconnexion éventuel de l'appareil."""
+    kind, obj = resolve(client, handle, uuid)
+    mtu = getattr(client, "mtu_size", 23) or 23
+    att_single = max(mtu - 3, 1)
+
+    async def read_len():
+        if kind == "desc":
+            return len(bytes(await client.read_gatt_descriptor(obj.handle)))
+        return len(bytes(await client.read_gatt_char(obj)))
+
+    async def write(value):
+        if kind == "desc":
+            await client.write_gatt_descriptor(obj.handle, value)
+        else:
+            await client.write_gatt_char(obj, value, response=not no_response)
+
+    cur = None
+    with contextlib.suppress(Exception):
+        cur = await read_len()
+    target = f"0x{obj.handle:04x}"
+    print(f"Test de bornes de longueur sur {target} (MTU {mtu}, max 1 paquet ATT = "
+          f"{att_single} o){' — valeur actuelle : ' + str(cur) + ' o' if cur is not None else ''}")
+    print("⚠️ Écriture réelle : ne vise qu'un handle sûr (ex. 0x2b submit), jamais un flag.\n")
+
+    rows, crashed = [], False
+    for n in _length_candidates(mtu, att_single, cur, max_len):
+        payload = bytes((0x41 + (i % 26)) for i in range(n))  # motif ABC… visible
+        note = _length_note(n, mtu, att_single, cur)
+        try:
+            await write(payload)
+            status = "✓ accepté"
+        except BLE_ERRORS as e:
+            if not client.is_connected:
+                rows.append([n, note, "💥 DÉCONNEXION (crash probable)"])
+                crashed = True
+                break
+            info = classify_att(e, "write")
+            status = (f"✗ 0x{info['code']:02x} {info['name']}" if info["code"] is not None
+                      else f"✗ {str(e)[:40]}")
+        if not client.is_connected:
+            rows.append([n, note, "💥 DÉCONNEXION après écriture"])
+            crashed = True
+            break
+        rows.append([n, note, status])
+        if delay:
+            await asyncio.sleep(delay)
+
+    print(tabulate(rows, headers=["Longueur (o)", "Borne", "Résultat"],
+                   tablefmt="rounded_grid", disable_numparse=True))
+    ok = sum(1 for r in rows if r[2].startswith("✓"))
+    print(f"\n{len(rows)} longueur(s) testée(s) : {ok} acceptée(s), "
+          f"{len(rows) - ok} rejetée(s)/anormale(s).")
+    if crashed:
+        print("💥 L'appareil s'est déconnecté sur une longueur donnée : dépassement de "
+              "buffer probable (le handle n'en valide pas la taille). Pense à le redémarrer.")
+    else:
+        print("Aucune déconnexion : l'appareil a encaissé toutes les longueurs testées.")
+
+
 async def _probe_read(client, char):
     try:
         return {"ok": True, "value": bytes(await client.read_gatt_char(char))}
@@ -1691,10 +1785,14 @@ async def run_command(client, args, handle, uuid):
     elif args.command == "listen":
         await listen(client, handle, uuid, duration=args.timeout)
     elif args.command == "brute":
-        await brute(client, handle, uuid, rng=args.range, width=args.bytes,
-                    wordlist=args.wordlist, hex_data=args.hex_data, check=args.check,
-                    match=args.match, no_response=args.no_response, delay=args.delay,
-                    stop=args.stop, quiet=args.quiet)
+        if getattr(args, "lengths", False):
+            await brute_lengths(client, handle, uuid, no_response=args.no_response,
+                                delay=args.delay, max_len=args.max_len)
+        else:
+            await brute(client, handle, uuid, rng=args.range, width=args.bytes,
+                        wordlist=args.wordlist, hex_data=args.hex_data, check=args.check,
+                        match=args.match, no_response=args.no_response, delay=args.delay,
+                        stop=args.stop, quiet=args.quiet)
     elif args.command == "audit":
         levels = getattr(args, "_conn_levels", None)
         if levels is None:  # mode shell : on parse ici (passif/actif indisponibles, déjà connecté)
@@ -1885,6 +1983,11 @@ def add_brute_args(p):
                    help="N'afficher que les essais dont la réponse change (le résumé reste complet)")
     p.add_argument("--no-response", action="store_true", help="Write without response")
     p.add_argument("--delay", type=float, default=0.0, help="Pause en s entre écriture et relecture (défaut : 0)")
+    p.add_argument("--lengths", action="store_true",
+                   help="Mode bornes : varie la LONGUEUR du payload (0, 1, MTU-3, >MTU, 512, 513…) "
+                        "au lieu de la valeur, et détecte crash/déconnexion. Ignore --range/--wordlist.")
+    p.add_argument("--max-len", type=int, default=513, dest="max_len",
+                   help="Longueur maximale testée en mode --lengths (défaut : 513 ; baisse pour éviter l'overflow)")
 
 
 def add_audit_levels(p):

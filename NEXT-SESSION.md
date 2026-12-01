@@ -75,14 +75,20 @@ Vue d'ensemble détaillée (toutes les dimensions, priorités) :
       *Reste :* enrichir `APPEARANCE_CATEGORIES` (table partielle) si besoin.
 
 **P2 (confort/profondeur) :**
-- [ ] **Polish** : masquer le `UserWarning` bleak « Using default MTU value »
-      (BlueZ) qui pollue la sortie de `shell`/`info` — appeler `_acquire_mtu()`
-      ou poser `_mtu_size`, ou filtrer via `warnings`. Cosmétique (pas un bug).
+- [x] **Polish** (fait 2026-12-01) : `UserWarning` bleak « Using default MTU
+      value » masqué via `warnings.filterwarnings` (près des imports). Vérifié :
+      `shell`/`info` sortent propres.
+- [x] **`brute --lengths`** (fait 2026-12-01) : teste la robustesse d'une écriture
+      en variant la **longueur** du payload (0, 1, MTU-3, >MTU, 512, 513…, +
+      longueur actuelle) avec annotation des bornes et **détection crash/
+      déconnexion**. `--max-len N` plafonne (défaut 513). Handle obligatoire
+      (pas d'écriture de masse). Validé sur 0x2b/`--max-len 60` (8 longueurs,
+      0 déco). Reste : tester l'overflow réel (512/513) quand OK pour risquer un
+      crash de la cible. Helpers : `brute_lengths`, `_length_candidates`,
+      `_length_note`.
 - [ ] `report --format html` (aujourd'hui MD/JSON).
 - [ ] `report --pair` : inclure un `audit appairage` dans le rapport consolidé.
 - [ ] `listen` multi-caractéristiques en une session.
-- [ ] `brute --lengths` : tests de bornes (longueur mini/maxi, MTU, overflow) +
-      détection crash/déconnexion pendant l'écriture.
 
 **P3 / ultérieur :**
 - [ ] Accès bas niveau (HCI brut / mgmt, PHY, paramètres de connexion) — cf.
