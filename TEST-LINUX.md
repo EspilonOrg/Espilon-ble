@@ -29,9 +29,17 @@ Cible de référence : BLE CTF ESP32 — MAC `AC:EB:E6:DA:26:8A`, nom `BLECTF_26
 
 ## 1. Backend bleak (défaut) — sans root
 
-- [ ] `python ble_tools.py recon` → l'ESP32 apparaît (`BLECTF_268A`)
+> **Scan passif & BlueZ experimental.** Sous Linux, le scan passif (défaut de
+> `recon`) exige que BlueZ tourne en mode expérimental (API Advertisement
+> Monitor) : `Experimental = true` dans `/etc/bluetooth/main.conf` puis
+> `sudo systemctl restart bluetooth`. Sinon, `recon` affiche la marche à suivre
+> et bascule sur `recon --active`. `doctor` indique l'état du mode expérimental.
+
+- [x] `python ble_tools.py recon --active` → l'ESP32 apparaît (`BLECTF_268A`)
+      *(validé matériel 2026-12-01 ; `recon` passif OK une fois experimental activé)*
 - [ ] `python ble_tools.py recon AC:EB:E6:DA:26:8A` → détail des annonces
-- [ ] `python ble_tools.py info AC:EB:E6:DA:26:8A` → table GATT (services, chars, props)
+- [x] `python ble_tools.py info AC:EB:E6:DA:26:8A` → table GATT (services, chars, props)
+      *(validé matériel 2026-12-01 ; corrige un crash `tabulate` sous tabulate 0.9.0)*
 - [ ] `python ble_tools.py read AC:EB:E6:DA:26:8A 0x29` → lit le score
 - [ ] `python ble_tools.py listen AC:EB:E6:DA:26:8A <handle notif>` → notifications reçues
 - [ ] `python ble_tools.py write AC:EB:E6:DA:26:8A 0x2b -d "test"` → écriture acceptée

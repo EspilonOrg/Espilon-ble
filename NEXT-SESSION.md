@@ -13,11 +13,19 @@ Vue d'ensemble détaillée (toutes les dimensions, priorités) :
 
 ## 0. État du dépôt
 
-- **14 commits non pushés** sur `main` (ahead 14). **Ne jamais push** — c'est
-  l'utilisateur qui push. Dernier commit : `ed043c8` (échelle d'escalade `audit`).
+- `main` **synchro avec origin** (plus de commits en avance — l'utilisateur a
+  pushé). **Ne jamais push** — c'est l'utilisateur qui push.
 - Attribution commits : `Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>`.
-- Windows 11, utilisateur francophone, commandes en PowerShell. Backend par
-  défaut : **bleak** (Windows + Linux). bluepy = legacy Linux bas niveau.
+- **Session 2026-12-01 passée sous Linux réel** (adaptateur `hci0`, BlueZ 5.72,
+  cible `BLECTF_268A` à portée). Deux bugs de terrain corrigés :
+  1. **Scan passif Linux** : `recon` passe maintenant des `or_patterns` catch-all
+     (exigés par BlueZ) ; diagnostic clair quand le mode expérimental manque ;
+     `doctor` signale l'état du mode expérimental. ⚠️ Le passif reste indisponible
+     tant que `Experimental = true` n'est pas activé dans `main.conf`.
+  2. **Crash `tabulate`** : `info`/`report` plantaient sous tabulate 0.9.0
+     (`preserve_whitespace` n'est pas un kwarg → global `PRESERVE_WHITESPACE`).
+- Francophone. Backend par défaut : **bleak** (Windows + Linux). bluepy = legacy
+  Linux bas niveau (nécessite `sudo`).
 
 ## 1. À finir tout de suite (reste de la tâche en cours)
 

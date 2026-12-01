@@ -275,6 +275,23 @@ def _adv_details(adv):
     return flags, addr_type, connectable
 
 
+def _passive_or_patterns():
+    """Motifs 'catch-all' exigés par BlueZ pour le scan passif (API Advertisement
+    Monitor). Un OrPattern par type d'AD courant, contenu vide = n'importe quelle
+    valeur ; leur union (OR) couvre la quasi-totalité des advertisements réels.
+    Sans ces motifs, bleak refuse le mode passif sous Linux."""
+    from bleak.args.bluez import OrPattern
+    from bleak.assigned_numbers import AdvertisementDataType as T
+    types = [
+        T.FLAGS, T.COMPLETE_LOCAL_NAME, T.SHORTENED_LOCAL_NAME,
+        T.MANUFACTURER_SPECIFIC_DATA, T.TX_POWER_LEVEL,
+        T.SERVICE_DATA_UUID16, T.SERVICE_DATA_UUID32, T.SERVICE_DATA_UUID128,
+        T.INCOMPLETE_LIST_SERVICE_UUID16, T.COMPLETE_LIST_SERVICE_UUID16,
+        T.INCOMPLETE_LIST_SERVICE_UUID128, T.COMPLETE_LIST_SERVICE_UUID128,
+    ]
+    return [OrPattern(0, t, b"") for t in types]
+
+
 async def scan_bleak(timeout, adapter_kw=None, passive=False):
     """Scan avec bleak -> liste de dicts (même format que bluepy_backend.parse_scan_entry).
 
@@ -282,8 +299,15 @@ async def scan_bleak(timeout, adapter_kw=None, passive=False):
     (SCAN_REQ -> SCAN_RSP, récupère souvent le nom complet / données de scan response).
     """
     mode = "passive" if passive else "active"
+    kwargs = dict(adapter_kw or {})
+    if passive and IS_LINUX:
+        # Sous BlueZ, le scan passif passe par l'Advertisement Monitor et exige des
+        # or_patterns ; on les ajoute sans écraser l'adaptateur déjà dans 'bluez'.
+        bluez = dict(kwargs.get("bluez") or {})
+        bluez["or_patterns"] = _passive_or_patterns()
+        kwargs["bluez"] = bluez
     found = await BleakScanner.discover(timeout=timeout, return_adv=True,
-                                        scanning_mode=mode, **(adapter_kw or {}))
+                                        scanning_mode=mode, **kwargs)
     entries = []
     for dev, adv in found.values():
         flags, addr_type, connectable = _adv_details(adv)
@@ -316,8 +340,15 @@ async def scan_ble(mac, timeout, hide_unknown=False, full=False, adapter_kw=None
             found = await scan_bleak(timeout, adapter_kw, passive=passive)
         except BLE_ERRORS as e:
             if passive:
-                print(f"[INFO] Scan passif refusé ({e}). Sous Linux/BlueZ le mode passif "
-                      "exige des 'or_patterns' ; réessaie avec --active.")
+                if "experimental" in str(e).lower():
+                    print("[INFO] Scan passif indisponible : BlueZ doit tourner en mode "
+                          "expérimental (API Advertisement Monitor).")
+                    print("        → active 'Experimental = true' dans /etc/bluetooth/main.conf "
+                          "puis : sudo systemctl restart bluetooth")
+                    print("        → sinon, scan actif immédiat avec --active")
+                else:
+                    print(f"[INFO] Scan passif refusé ({e}). Réessaie avec --active, ou "
+                          "vérifie le mode expérimental BlueZ (voir 'doctor').")
                 return
             raise
     if not found:
@@ -477,8 +508,8 @@ async def show_info(client, show_all=False, show_desc=False, compact=False):
     if not show_all:
         fit_last_column(table, headers)
     tabulate_module.MIN_PADDING = 0
-    print(tabulate(table, headers=headers, tablefmt="rounded_outline" if compact else "rounded_grid",
-                   preserve_whitespace=True))
+    tabulate_module.PRESERVE_WHITESPACE = True
+    print(tabulate(table, headers=headers, tablefmt="rounded_outline" if compact else "rounded_grid"))
     print("Props : " + "  ".join(f"{PROP_ABBR[p]}={p}" for p in props))
     if not show_all:
         print("Valeurs tronquées à la largeur du terminal : --all pour tout afficher.")
@@ -1545,6 +1576,26 @@ def _doctor_run(cmd):
         return False, ""
 
 
+def _bluez_experimental_enabled():
+    """True si le daemon BlueZ tourne en mode expérimental (prérequis du scan
+    passif via l'API Advertisement Monitor), sinon False. Ne lève jamais."""
+    okc, out = _doctor_run(["ps", "-eo", "args"])
+    if okc:
+        for ln in out.splitlines():
+            if "bluetoothd" in ln and ("--experimental" in ln
+                                       or re.search(r"\s-E(\s|$)", ln)):
+                return True
+    try:
+        with open("/etc/bluetooth/main.conf", encoding="utf-8", errors="replace") as fh:
+            for ln in fh:
+                s = ln.strip()
+                if not s.startswith("#") and re.match(r"(?i)Experimental\s*=\s*true", s):
+                    return True
+    except OSError:
+        pass
+    return False
+
+
 def doctor(args):
     """Diagnostique l'environnement d'exécution (Python, backends, BlueZ,
     service, adaptateur, permissions) et dit quoi corriger. Ne se connecte à
@@ -1589,6 +1640,14 @@ def doctor(args):
         else:
             line("✗", "bluetoothctl introuvable — paquet 'bluez'")
             problems.append("BlueZ")
+
+        if _bluez_experimental_enabled():
+            line("✓", "BlueZ mode expérimental actif (scan passif disponible)")
+        else:
+            line("•", "BlueZ mode expérimental inactif — scan passif indisponible "
+                      "(recon reste dispo en --active). Pour l'activer : "
+                      "'Experimental = true' dans /etc/bluetooth/main.conf, "
+                      "puis sudo systemctl restart bluetooth.")
 
         if shutil.which("systemctl"):
             okc, out = _doctor_run(["systemctl", "is-active", "bluetooth"])
