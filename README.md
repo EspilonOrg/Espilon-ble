@@ -415,6 +415,7 @@ un redémarrage de la carte la restaure).
 python ble_tools.py audit AC:EB:E6:DA:26:8A
 python ble_tools.py audit AC:EB:E6:DA:26:8A 0x29 0x2b   (seulement ces handles)
 python ble_tools.py audit AC:EB:E6:DA:26:8A 0x2b --probe-write
+python ble_tools.py audit AC:EB:E6:DA:26:8A --pair           (audit → appairage → ré-audit, en une commande)
 python ble_tools.py audit AC:EB:E6:DA:26:8A --json > rapport.json
 ```
 
@@ -451,6 +452,7 @@ pour les caractéristiques write-only, n'écrit que si on fournit `--probe-data`
 | `--probe-write` | Tester aussi l'écriture (réécrit la valeur lue) — **handles obligatoires** |
 | `--probe-write-all` | Forcer le test d'écriture sur **toutes** les caractéristiques (dangereux) |
 | `--probe-data D` | Donnée à écrire pour les caractéristiques write-only |
+| `--pair` | Enchaîner audit → appairage → ré-audit et montrer ce qui se débloque (bleak uniquement) |
 | `--values` | Afficher les valeurs lues (par défaut, seulement l'accès et la taille) |
 | `--json` | Sortie JSON, pour un rapport (les `[INFO]` partent sur stderr) |
 
@@ -477,6 +479,11 @@ devient chiffré. C'est le complément d'[`audit`](#audit--accès-réel-et-prote
 on audite une première fois (quelles caractéristiques répondent `🔒 protégé`),
 on appaire, puis on ré-audite pour voir lesquelles s'ouvrent une fois le lien
 chiffré. `unpair` supprime l'appairage/bonding et revient à l'état de départ.
+
+> 💡 **Raccourci.** [`audit --pair`](#audit--accès-réel-et-protections) fait ces
+> trois étapes en une seule commande : audit avant, appairage, ré-audit après,
+> puis la liste des caractéristiques débloquées par le lien chiffré. L'appareil
+> **reste appairé** à la fin — faites `unpair` pour revenir à l'état initial.
 
 - **Backend.** L'appairage passe par **bleak** (défaut, Windows et Linux). Avec
   `--backend bluepy`, l'outil ne le gère pas et renvoie vers `bluetoothctl`.

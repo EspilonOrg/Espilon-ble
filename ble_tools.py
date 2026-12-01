@@ -673,38 +673,30 @@ def _probe_cell(res, show_values):
     return "✗ erreur"
 
 
-async def audit(client, handles=None, uuids=None, probe_write=False, probe_data=None,
-                show_values=False, as_json=False, probe_write_all=False):
-    """Tente de lire (et d'écrire, en option) chaque caractéristique et mappe la
-    réponse ATT en verdict : accessible en clair, protégé, ou simple permission."""
-    scoped = bool(handles or uuids)
-    if probe_write and not scoped and not probe_write_all:
-        # écrire sans cible choisie = écrire sur TOUTES les caractéristiques
-        print("[REFUS] --probe-write sans handle écrirait sur TOUTES les caractéristiques : "
-              "sur une cible inconnue, une écriture peut déclencher une action, un reset ou "
-              "un passage en DFU. Indiquez les handles à tester "
-              "(ex. audit <mac> 0x2b --probe-write), ou --probe-write-all pour forcer.")
-        return
-    if scoped:
-        chars = []
-        # en --json, les [INFO] de résolution vont sur stderr pour ne pas casser le flux
-        with contextlib.redirect_stdout(sys.stderr if as_json else sys.stdout):
-            for h in handles or []:
-                kind, obj = resolve(client, h, None)
-                if kind == "char":
-                    chars.append(obj)
-                else:
-                    print(f"[INFO] 0x{h:04x} n'est pas une caractéristique, ignoré.")
-            for u in uuids or []:
-                chars.append(resolve(client, None, u)[1])
-    else:
-        chars = [c for svc in client.services for c in svc.characteristics]
+_SMP_NOTE = ("Note : le mode d'appairage exact (Just Works / Passkey, Legacy / Secure "
+             "Connections) vit dans SMP, hors de portée de bleak/bluepy — btmon ou un sniffer.")
 
-    if not chars:
-        print("Aucune caractéristique à auditer.")
-        return
 
-    write_payload = probe_data.encode("utf-8") if probe_data is not None else None
+def _resolve_audit_chars(client, handles, uuids, as_json):
+    """Résout les caractéristiques à auditer (handles/uuids, sinon toutes)."""
+    if not (handles or uuids):
+        return [c for svc in client.services for c in svc.characteristics]
+    chars = []
+    # en --json, les [INFO] de résolution vont sur stderr pour ne pas casser le flux
+    with contextlib.redirect_stdout(sys.stderr if as_json else sys.stdout):
+        for h in handles or []:
+            kind, obj = resolve(client, h, None)
+            if kind == "char":
+                chars.append(obj)
+            else:
+                print(f"[INFO] 0x{h:04x} n'est pas une caractéristique, ignoré.")
+        for u in uuids or []:
+            chars.append(resolve(client, None, u)[1])
+    return chars
+
+
+async def _audit_pass(client, chars, probe_write, write_payload, show_values):
+    """Une passe de sondage sur des caractéristiques déjà résolues. Renvoie (rows, records)."""
     rows, records = [], []
     for char in chars:
         props = set(char.properties)
@@ -734,11 +726,10 @@ async def audit(client, handles=None, uuids=None, probe_write=False, probe_data=
         if w is not None:
             rec["write"] = _json_probe(w, show_values)
         records.append(rec)
+    return rows, records
 
-    if as_json:
-        print(json.dumps(records, indent=2, ensure_ascii=False))
-        return
 
+def _print_audit_table(rows, records, probe_write, final_note=True):
     headers = ["Handle", "gatttool", "Caractéristique", "Annoncé", "Lecture", "Écriture", "Verdict"]
     tabulate_module.MIN_PADDING = 0
     print(tabulate(rows, headers=headers, tablefmt="rounded_grid"))
@@ -748,10 +739,89 @@ async def audit(client, handles=None, uuids=None, probe_write=False, probe_data=
     secs = sum(1 for r in records if r["severity"] == "secure")
     print(f"\n{len(records)} caractéristique(s) : ⚠️ {opens} accessible(s) en clair, "
           f"🔒 {secs} protégée(s) par la sécurité du lien.")
-    if not probe_write:
+    if final_note and not probe_write:
         print("Lecture seule (sûr). Ajoutez --probe-write pour tester aussi l'écriture.")
-    print("Note : le mode d'appairage exact (Just Works / Passkey, Legacy / Secure "
-          "Connections) vit dans SMP, hors de portée de bleak/bluepy — btmon ou un sniffer.")
+    if final_note:
+        print(_SMP_NOTE)
+
+
+def _pair_opened(recs_before, recs_after):
+    """Caractéristiques qui n'étaient pas 'open' avant et le sont devenues après appairage."""
+    before = {r["handle"]: r for r in recs_before}
+    return [ra for ra in recs_after
+            if before.get(ra["handle"], {}).get("severity") != "open" and ra["severity"] == "open"]
+
+
+def _print_pair_diff(recs_before, recs_after):
+    opened = _pair_opened(recs_before, recs_after)
+    print()
+    if opened:
+        print(f"➡️  {len(opened)} caractéristique(s) débloquée(s) par l'appairage :")
+        for ra in opened:
+            print(f"    0x{ra['handle']:04x} ({ra['uuid']}) → {ra['verdict']}")
+    else:
+        print("➡️  Rien de plus après appairage : le lien chiffré n'a débloqué aucune "
+              "caractéristique (ou l'appairage n'a pas abouti).")
+    print("   (Toujours appairé — utilisez 'unpair' pour revenir à l'état initial.)")
+
+
+async def audit(client, handles=None, uuids=None, probe_write=False, probe_data=None,
+                show_values=False, as_json=False, probe_write_all=False,
+                do_pair=False, backend="bleak"):
+    """Tente de lire (et d'écrire, en option) chaque caractéristique et mappe la
+    réponse ATT en verdict : accessible en clair, protégé, ou simple permission.
+    Avec do_pair : audite, appaire, ré-audite, et compare ce qui s'est débloqué."""
+    scoped = bool(handles or uuids)
+    if probe_write and not scoped and not probe_write_all:
+        # écrire sans cible choisie = écrire sur TOUTES les caractéristiques
+        print("[REFUS] --probe-write sans handle écrirait sur TOUTES les caractéristiques : "
+              "sur une cible inconnue, une écriture peut déclencher une action, un reset ou "
+              "un passage en DFU. Indiquez les handles à tester "
+              "(ex. audit <mac> 0x2b --probe-write), ou --probe-write-all pour forcer.")
+        return
+    if do_pair and backend == "bluepy":
+        print("[INFO] audit --pair nécessite le backend bleak : l'appairage n'est pas géré "
+              "par bluepy. Faites un audit simple, puis 'bluetoothctl' pour l'appairage.")
+        return
+
+    chars = _resolve_audit_chars(client, handles, uuids, as_json)
+    if not chars:
+        print("Aucune caractéristique à auditer.")
+        return
+
+    write_payload = probe_data.encode("utf-8") if probe_data is not None else None
+
+    if not do_pair:
+        rows, records = await _audit_pass(client, chars, probe_write, write_payload, show_values)
+        if as_json:
+            print(json.dumps(records, indent=2, ensure_ascii=False))
+        else:
+            _print_audit_table(rows, records, probe_write)
+        return
+
+    # --pair : audit avant → appairage → audit après → comparaison
+    if not as_json:
+        print("═══ Audit AVANT appairage ═══")
+    rows_b, recs_b = await _audit_pass(client, chars, probe_write, write_payload, show_values)
+    if not as_json:
+        _print_audit_table(rows_b, recs_b, probe_write, final_note=False)
+        print("\n═══ Appairage ═══")
+    await pair(client, backend=backend, suggest_reaudit=False)
+    if not client.is_connected:
+        print("[INFO] Connexion perdue pendant l'appairage : ré-audit impossible.")
+        return
+    if not as_json:
+        print("\n═══ Audit APRÈS appairage ═══")
+    rows_a, recs_a = await _audit_pass(client, chars, probe_write, write_payload, show_values)
+
+    if as_json:
+        opened = [r["handle"] for r in _pair_opened(recs_b, recs_a)]
+        print(json.dumps({"avant": recs_b, "apres": recs_a, "debloquees": opened},
+                         indent=2, ensure_ascii=False))
+        return
+    _print_audit_table(rows_a, recs_a, probe_write, final_note=False)
+    _print_pair_diff(recs_b, recs_a)
+    print(_SMP_NOTE)
 
 
 def _json_probe(res, show_values):
@@ -771,11 +841,11 @@ def _json_probe(res, show_values):
     return out
 
 
-async def pair(client, backend="bleak"):
+async def pair(client, backend="bleak", suggest_reaudit=True):
     """Lance l'appairage SMP. La négociation (Just Works / Passkey / LE Secure
     Connections) est gérée par l'appareil et le système ; on rapporte le résultat.
     Une fois appairé, le lien est chiffré : relancer 'audit' montre ce qui devient
-    accessible."""
+    accessible. suggest_reaudit=False quand l'appelant ré-audite déjà (audit --pair)."""
     if backend == "bluepy":
         print("[INFO] L'appairage n'est pas géré par le backend bluepy. Utilisez le "
               "backend bleak (défaut), ou 'bluetoothctl pair <mac>' sous Linux.")
@@ -794,8 +864,9 @@ async def pair(client, backend="bleak"):
               "(Passkey) à confirmer dans la fenêtre du système.")
         return
     if ok:
-        print("[OK] Appairé — le lien est maintenant chiffré. Relancez "
-              "'audit <mac>' pour comparer ce qui devient accessible.")
+        print("[OK] Appairé — le lien est maintenant chiffré." + (
+              " Relancez 'audit <mac>' pour comparer ce qui devient accessible."
+              if suggest_reaudit else ""))
     else:
         print("[INFO] Appairage non confirmé par le système "
               "(peut-être déjà appairé, ou refusé par l'appareil).")
@@ -839,7 +910,8 @@ async def run_command(client, args, handle, uuid):
         await audit(client, handles=args.handles, uuids=args.uuid,
                     probe_write=args.probe_write or args.probe_write_all,
                     probe_write_all=args.probe_write_all, probe_data=args.probe_data,
-                    show_values=args.values, as_json=args.json)
+                    show_values=args.values, as_json=args.json,
+                    do_pair=args.pair, backend=getattr(args, "backend", "bleak"))
     elif args.command == "pair":
         await pair(client, backend=args.backend)
     elif args.command == "unpair":
@@ -880,7 +952,7 @@ Commandes (même syntaxe que l'outil, sans l'adresse MAC) :
   write <handle> -d DATA [--hex-data] [--no-response] [--listen] [-t SECONDES]
   listen <handle> [-t SECONDES]
   brute <handle> [-r A-B] [-b N] [-w FICHIER] [--check H] [--match REGEX] [--stop] [-q]
-  audit [handles...] [--probe-write] [--probe-write-all] [--probe-data D] [--values] [--json]
+  audit [handles...] [--probe-write] [--probe-write-all] [--probe-data D] [--pair] [--values] [--json]
   pair                appairer (chiffrer le lien), puis relancer 'audit' pour comparer
   unpair              supprimer l'appairage
   mtu                 MTU négociée
@@ -911,7 +983,7 @@ def build_shell_parser():
     return parser
 
 
-async def shell(client, mac):
+async def shell(client, mac, backend="bleak"):
     parser = build_shell_parser()
     print(f"Connecté à {mac} (MTU {client.mtu_size}). Tapez 'help' pour l'aide, 'quit' pour sortir.")
     while True:
@@ -954,6 +1026,7 @@ async def shell(client, mac):
         if args.command not in ("info", "audit", "pair", "unpair") and handle is None and uuid is None:
             print("[ERREUR] Indiquez un handle (positionnel ou --hex) ou --uuid.")
             continue
+        args.backend = backend  # le shell n'a pas de --backend : il hérite de la connexion
         try:
             await run_command(client, args, handle, uuid)
         except BLE_ERRORS + (ValueError, OSError, TimeoutError) as e:
@@ -1021,6 +1094,8 @@ def add_audit_args(p):
     p.add_argument("--probe-write-all", action="store_true",
                    help="Forcer le test d'écriture sur TOUTES les caractéristiques (dangereux)")
     p.add_argument("--probe-data", help="Donnée à écrire pour le test d'écriture (utf-8)")
+    p.add_argument("--pair", action="store_true",
+                   help="Enchaîner audit → appairage → ré-audit et comparer ce qui se débloque (bleak only)")
     p.add_argument("--values", action="store_true", help="Afficher les valeurs lues (sinon, seulement l'accès)")
     p.add_argument("--json", action="store_true", help="Sortie JSON (pour un rapport)")
 
@@ -1126,7 +1201,7 @@ async def main(args):
                       f"négociée {client.mtu_size} (sous Linux : --backend bluepy).")
 
         if args.command == "shell":
-            await shell(client, args.mac)
+            await shell(client, args.mac, backend=args.backend)
         else:
             await run_command(client, args, handle, uuid)
 
