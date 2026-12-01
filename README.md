@@ -405,16 +405,19 @@ l'outil le détecte et utilise une écriture de descripteur.
 ### listen : écouter les notifications
 
 ```
-python ble_tools.py listen AC:EB:E6:DA:26:8A --hex 3f
-python ble_tools.py listen AC:EB:E6:DA:26:8A --hex 3f -t 30
+python ble_tools.py listen AC:EB:E6:DA:26:8A 0x3f
+python ble_tools.py listen AC:EB:E6:DA:26:8A 0x3f 0x47 0x44 -t 30   # plusieurs d'un coup
+python ble_tools.py listen AC:EB:E6:DA:26:8A --uuid 0000ff0c-0000-1000-8000-00805f9b34fb
 ```
 
-S'abonne aux notifications ou indications de la caractéristique et les
-affiche au fil de l'eau :
+S'abonne aux notifications ou indications d'**une ou plusieurs** caractéristiques
+(plusieurs handles et/ou `--uuid` répétable) sur **une seule connexion**, et les
+affiche au fil de l'eau — chaque ligne est préfixée du handle d'origine :
 
 ```
-📡 Écoute des notifications de 0x003f... (Ctrl+C pour quitter)
+📡 Écoute de 3 caractéristique(s) : 0x003f, 0x0047, 0x0044... (Ctrl+C pour quitter)
 [0x003f] Notification : ...
+[0x0044] Notification : ...
 ```
 
 | Option | Description |

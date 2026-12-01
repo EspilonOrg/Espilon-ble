@@ -102,7 +102,10 @@ Vue d'ensemble détaillée (toutes les dimensions, priorités) :
       débloquées par le lien chiffré ; `--smp` optionnel (capture btmon). ⚠️
       `--pair` n'est plus lecture seule (bonding). `pair()` renvoie désormais un
       bool. Helper `_report_pairing`. Validé : section « refusé » sur la cible.
-- [ ] `listen` multi-caractéristiques en une session.
+- [x] `listen` multi-caractéristiques (fait 2026-12-01) : `listen <mac> 0x3f 0x47
+      0x44` s'abonne à plusieurs handles (et `--uuid` répétable) sur une seule
+      connexion ; chaque notif préfixée de son handle. Rétro-compatible (1 handle).
+      Helper `add_listen_targets`, `listen()` multi. Validé CLI + shell.
 
 **P3 / ultérieur :**
 - [ ] Accès bas niveau (HCI brut / mgmt, PHY, paramètres de connexion) — cf.

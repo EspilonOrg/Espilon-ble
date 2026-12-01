@@ -789,15 +789,43 @@ async def write_char(client, handle, uuid, data, hex_data=False, listen=False,
             await stop_notify_quietly(client, target)
 
 
-async def listen(client, handle, uuid, duration=0):
-    kind, obj = resolve(client, handle, uuid)
-    char = notify_target(client, kind, obj)
-    if await wait_notifications(client, char, duration):
-        print(f"📡 Écoute des notifications de 0x{char.handle:04x}... "
-              f"({f'{duration:g}s' if duration > 0 else 'Ctrl+C pour quitter'})", flush=True)
+async def listen(client, handles, uuids, duration=0):
+    """Écoute les notifications/indications de UNE ou PLUSIEURS caractéristiques
+    sur une seule connexion. Chaque notification est préfixée de son handle."""
+    specs = [(h, None) for h in (handles or [])] + [(None, u) for u in (uuids or [])]
+    if not specs:
+        print("[ERROR] Indiquez au moins un handle (ex : listen <mac> 0x3f 0x47) ou --uuid.")
+        return
+    targets, seen = [], set()
+    for h, u in specs:
         try:
-            await listen_loop(duration)
-        finally:
+            kind, obj = resolve(client, h, u)
+        except BleakError as e:
+            print(f"[ATTENTION] cible {h if h is not None else u} introuvable : {e}")
+            continue
+        char = notify_target(client, kind, obj)
+        if char.handle not in seen:
+            seen.add(char.handle)
+            targets.append(char)
+
+    subscribed = []
+    for char in targets:
+        try:
+            if await wait_notifications(client, char, duration):
+                subscribed.append(char)
+        except Exception as e:  # noqa: BLE001
+            print(f"[ATTENTION] abonnement 0x{char.handle:04x} impossible : {e}")
+    if not subscribed:
+        print("Aucun abonnement actif.")
+        return
+
+    hs = ", ".join(f"0x{c.handle:04x}" for c in subscribed)
+    print(f"📡 Écoute de {len(subscribed)} caractéristique(s) : {hs}... "
+          f"({f'{duration:g}s' if duration > 0 else 'Ctrl+C pour quitter'})", flush=True)
+    try:
+        await listen_loop(duration)
+    finally:
+        for char in subscribed:
             await stop_notify_quietly(client, char)
 
 
@@ -2019,7 +2047,8 @@ async def run_command(client, args, handle, uuid):
         await write_char(client, handle, uuid, args.data, hex_data=args.hex_data,
                          listen=args.listen, no_response=args.no_response, duration=args.timeout)
     elif args.command == "listen":
-        await listen(client, handle, uuid, duration=args.timeout)
+        lh = list(args.handles or []) + list(getattr(args, "hex_handles", None) or [])
+        await listen(client, lh, getattr(args, "uuid", None), duration=args.timeout)
     elif args.command == "brute":
         if getattr(args, "lengths", False):
             await brute_lengths(client, handle, uuid, no_response=args.no_response,
@@ -2106,7 +2135,7 @@ def build_shell_parser():
     add_target(write_p)
     add_write_args(write_p, default_timeout=10)
     listen_p = sub.add_parser("listen", prog="listen")
-    add_target(listen_p)
+    add_listen_targets(listen_p)
     listen_p.add_argument("-t", "--timeout", type=float, default=10, help="Durée d'écoute en s")
     brute_p = sub.add_parser("brute", prog="brute")
     add_target(brute_p)
@@ -2159,7 +2188,7 @@ async def shell(client, mac, backend="bleak"):
         handle = args.hex_handle if getattr(args, "hex_handle", None) is not None \
             else getattr(args, "handle", None)
         uuid = getattr(args, "uuid", None)
-        if args.command not in ("info", "audit", "pair", "unpair") and handle is None and uuid is None:
+        if args.command not in ("info", "audit", "pair", "unpair", "listen") and handle is None and uuid is None:
             print("[ERREUR] Indiquez un handle (positionnel ou --hex) ou --uuid.")
             continue
         args.backend = backend  # le shell n'a pas de --backend : il hérite de la connexion
@@ -2175,6 +2204,15 @@ def add_target(p):
     p.add_argument("handle", nargs="?", type=parse_handle, help="Handle en hex (ex : 0x2a)")
     p.add_argument("--hex", dest="hex_handle", type=parse_handle, help="Handle en hex (ex : 0x2a ou 2a)")
     p.add_argument("--uuid", help="UUID de la caractéristique")
+
+
+def add_listen_targets(p):
+    """Cibles multiples pour 'listen' : plusieurs handles et/ou UUID."""
+    p.add_argument("handles", nargs="*", type=parse_handle,
+                   help="Un ou plusieurs handles à écouter (ex : 0x3f 0x47)")
+    p.add_argument("--hex", dest="hex_handles", type=parse_handle, action="append",
+                   help="Handle en hex à écouter (répétable)")
+    p.add_argument("--uuid", action="append", help="UUID à écouter (répétable)")
 
 
 def add_info_args(p):
@@ -2442,9 +2480,9 @@ def build_parser():
     add_target(write_p)
     add_write_args(write_p)
 
-    listen_p = sub.add_parser("listen", help="Écouter les notifications/indications")
+    listen_p = sub.add_parser("listen", help="Écouter les notifications/indications (une ou plusieurs caractéristiques)")
     listen_p.add_argument("mac")
-    add_target(listen_p)
+    add_listen_targets(listen_p)
     listen_p.add_argument("-t", "--timeout", type=float, default=0, help="Durée d'écoute en s (0 = infini)")
 
     brute_p = sub.add_parser("brute", help="Essayer une plage de valeurs (ou une wordlist) sur une seule connexion")
@@ -2550,7 +2588,7 @@ async def main(args):
     if handle is None:
         handle = getattr(args, "handle", None)
     uuid = getattr(args, "uuid", None)
-    if args.command not in ("info", "shell", "audit", "pair", "unpair", "report") and handle is None and uuid is None:
+    if args.command not in ("info", "shell", "audit", "pair", "unpair", "report", "listen") and handle is None and uuid is None:
         print("[ERROR] Indiquez un handle (positionnel ou --hex) ou --uuid.")
         sys.exit(1)
 
