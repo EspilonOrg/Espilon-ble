@@ -147,11 +147,21 @@ border:1px solid var(--border);border-radius:7px;padding:.45rem;font:inherit}
 const $=s=>document.querySelector(s);
 const esc=s=>String(s).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
 const hx=h=>'0x'+Number(h).toString(16).padStart(4,'0');
-// tous les octets imprimables (0x20-0x7e) ? -> on montre l'ascii seul, sinon l'hex
-function isPrintable(hex){if(!hex)return false;for(let i=0;i<hex.length;i+=2){
-  const b=parseInt(hex.substr(i,2),16);if(b<0x20||b>0x7e)return false;}return true;}
-function fmtVal(hex,ascii){if(hex==='')return '<span class="muted">(vide)</span>';
-  return isPrintable(hex)?esc(ascii):`<span class="hexpfx">0x</span><span class="hexv">${esc(hex)}</span>`;}
+// Texte si, une fois le padding NUL de fin retiré, tous les octets sont
+// imprimables (0x20-0x7e) ; sinon hex. Le padding 0x00 est courant en BLE.
+function printableText(hex){
+  const h=(hex||'').replace(/(00)+$/,'');       // retire le padding NUL final
+  if(!h)return null;
+  let s='';
+  for(let i=0;i<h.length;i+=2){const b=parseInt(h.substr(i,2),16);
+    if(b<0x20||b>0x7e)return null;s+=String.fromCharCode(b);}
+  return s;
+}
+function fmtVal(hex,ascii){
+  if(hex==='')return '<span class="muted">(vide)</span>';
+  const t=printableText(hex);
+  return t!==null?esc(t):`<span class="hexpfx">0x</span><span class="hexv">${esc(hex)}</span>`;
+}
 let devices=[],chars=[],charByH={},subscribed=new Set(),autoTimer=null;
 const latest={};let jN=0;
 
