@@ -59,7 +59,9 @@ tbody tr.flash{animation:fl 1s}
 @keyframes fl{from{background:var(--chg)}to{}}
 .hnd{font-family:ui-monospace,monospace;color:var(--muted);white-space:nowrap}
 .cnm{font-weight:600}.csvc{color:var(--muted);font-size:.74rem}
-.props span{display:inline-block;font-size:.68rem;background:var(--chip);border-radius:4px;padding:.02em .3em;margin:0 .1em .1em 0;cursor:help}
+td.props{max-width:96px;line-height:1.35}
+.props span{display:inline-block;font-family:ui-monospace,monospace;font-weight:700;font-size:.74rem;
+min-width:1.1em;text-align:center;background:var(--chip);border-radius:4px;padding:.02em .25em;margin:0 .12em .12em 0;cursor:help}
 .val{font-family:ui-monospace,monospace;font-size:.8rem;word-break:break-all;max-width:360px}
 .val .asc{color:var(--muted)}.val .ct{color:var(--muted);font-size:.72rem;white-space:nowrap}
 .hexpfx{color:var(--sub);font-weight:700}.hexv{color:var(--open)}
@@ -178,6 +180,19 @@ const PROP_HELP={
   "reliable-write":"Écriture fiable : préparée en file puis validée d'un coup (atomique, pour les longues valeurs).",
   "writable-auxiliaries":"Descripteurs inscriptibles : la User Description (0x2901) est modifiable."
 };
+// Abréviations compactes (ordre canonique) ; le mot complet est dans le tooltip.
+const PROP_ABBR={"read":"R","write":"W","write-without-response":"w","notify":"N",
+  "indicate":"I","broadcast":"B","authenticated-signed-writes":"S",
+  "extended-properties":"X","reliable-write":"r","writable-auxiliaries":"a"};
+function propsHtml(list){
+  list=list||[];
+  const known=Object.keys(PROP_ABBR).filter(p=>list.includes(p));
+  const unknown=list.filter(p=>!(p in PROP_ABBR));
+  return [...known,...unknown].map(p=>{
+    const help=p+(PROP_HELP[p]?' — '+PROP_HELP[p]:'');
+    return `<span title="${esc(help)}">${esc(PROP_ABBR[p]||p)}</span>`;
+  }).join('');
+}
 let devices=[],chars=[],charByH={},subscribed=new Set(),autoTimer=null;
 const latest={};let jN=0;
 
@@ -242,7 +257,7 @@ function renderTable(){
   for(const ch of chars){
     const h=ch.handle;const canW=(ch.properties||[]).some(p=>/write/.test(p));
     const canR=(ch.properties||[]).includes('read');
-    const props=(ch.properties||[]).map(p=>`<span title="${esc(PROP_HELP[p]||p)}">${esc(p)}</span>`).join('');
+    const props=propsHtml(ch.properties);
     html+=`<tr id="tr-${h}" class="${subscribed.has(h)?'sub':''}">
       <td class="hnd">${hx(h)}</td>
       <td><div class="cnm">${esc(ch.name)}</div><div class="csvc">${esc(ch.service||'')}</div></td>
