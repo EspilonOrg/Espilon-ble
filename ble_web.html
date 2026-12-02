@@ -63,6 +63,7 @@ tbody tr.flash{animation:fl 1s}
 .val{font-family:ui-monospace,monospace;font-size:.8rem;word-break:break-all;max-width:360px}
 .val .asc{color:var(--muted)}.val .ct{color:var(--muted);font-size:.72rem;white-space:nowrap}
 .hexpfx{color:var(--sub);font-weight:700}.hexv{color:var(--open)}
+.chgt{color:var(--accent);font-weight:600}
 .flasherr{animation:flr .9s}@keyframes flr{from{background:var(--danger);color:#fff}to{}}
 .wcell{display:flex;gap:4px;align-items:center}.wcell input{width:120px}
 .iconbtn{background:var(--chip);color:var(--fg);padding:.15rem .4rem}
@@ -259,20 +260,24 @@ function renderTable(){
 }
 
 /* ---- LECTURES / CHANGEMENTS ---- */
-function record(h,hex,ascii,kind){
+function record(h,hex,ascii,kind,manual){
   // Notification -> uniquement dans le journal (ne touche pas la valeur du tableau).
   if(kind==='notif'){journal(h,hex,ascii,'notif');return;}
   // Lecture -> met à jour la valeur live du tableau. On ne journalise QUE les
   // vrais changements : la 1re lecture (pas de valeur avant) remplit juste la table.
   const prev=latest[h], chg=prev&&prev.hex!==hex;
   latest[h]={hex,ascii};
-  const v=$('#v-'+h);if(v)v.innerHTML=fmtVal(hex,ascii);
-  if(chg){const ct=$('#ct-'+h);if(ct)ct.textContent='↯ '+new Date().toLocaleTimeString();
+  const v=$('#v-'+h), ct=$('#ct-'+h);
+  if(v)v.innerHTML=fmtVal(hex,ascii);
+  if(chg){if(ct)ct.innerHTML='<span class="chgt">↯ changé '+new Date().toLocaleTimeString()+'</span>';
     const tr=$('#tr-'+h);if(tr){tr.classList.remove('flash');void tr.offsetWidth;tr.classList.add('flash');}
     journal(h,hex,ascii,'changé');}
+  else if(manual){           // relecture manuelle (↻) inchangée : confirmer que ça a lu
+    if(ct)ct.innerHTML='<span class="muted">lu '+new Date().toLocaleTimeString()+' · inchangé</span>';
+    if(v){v.classList.remove('flash');void v.offsetWidth;v.classList.add('flash');}}
 }
 function readErr(h,msg){const v=$('#v-'+h);if(v)v.innerHTML='<span class="err">'+esc(msg)+'</span>';}
-async function readChar(h){const r=await api('/api/read',{handle:h});r.ok?record(h,r.hex,r.ascii,'read'):readErr(h,r.error);}
+async function readChar(h){const r=await api('/api/read',{handle:h});r.ok?record(h,r.hex,r.ascii,'read',true):readErr(h,r.error);}
 async function readAll(){
   const r=await api('/api/read_all',{});if(!r.ok)return;
   for(const it of r.values){it.ok?record(it.handle,it.hex,it.ascii,'read'):readErr(it.handle,it.error);}
