@@ -235,7 +235,8 @@ function renderTable(){
       <td class="props">${props}</td>
       <td><div class="val"><span id="v-${h}">${canR?'<span class="muted">…</span>':'<span class="muted">non lisible</span>'}</span>
           <span class="ct" id="ct-${h}"></span></div></td>
-      <td>${canW?`<div class="wcell"><input type="text" id="w-${h}" placeholder="ascii ou 0x…">
+      <td>${canW?`<div class="wcell"><input type="text" id="w-${h}" placeholder="ascii ou 0x…"
+            onkeydown="if(event.key==='Enter')writeChar(${h})">
           <button class="sm" onclick="writeChar(${h})">Écr</button></div>`:'<span class="muted">—</span>'}</td>
       <td><button class="iconbtn sm" id="s-${h}" onclick="toggleSub(${h})">📡</button>
           ${canR?`<button class="iconbtn sm" onclick="readChar(${h})" title="lire">↻</button>`:''}</td>
