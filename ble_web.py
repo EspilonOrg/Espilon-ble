@@ -16,14 +16,18 @@ Lancement :  python3 ble_web.py            (http://127.0.0.1:8765)
 import argparse
 import asyncio
 import json
+import os
 import time
 from contextlib import suppress
 from pathlib import Path
 
 from aiohttp import web
-from bleak import BleakClient
 
+# ble_tools gère l'ajout du site --user sous sudo (pour bluepy) PUIS importe bleak ;
+# on l'importe en premier et on réutilise son BleakClient, pour que --backend bluepy
+# (qui exige sudo) ne casse pas l'import de bleak installé en --user.
 import ble_tools as bt
+BleakClient = bt.BleakClient
 
 HERE = Path(__file__).resolve().parent
 
@@ -53,14 +57,26 @@ def _dev_json(e: dict) -> dict:
 
 
 class State:
-    def __init__(self, iface="0"):
+    def __init__(self, iface="0", backend="bleak"):
         self.iface = iface
+        self.backend = backend                    # "bleak" ou "bluepy"
         self.adapter_kw = {"bluez": {"adapter": f"hci{iface}"}} if bt.IS_LINUX else {}
-        self.client: BleakClient | None = None
+        self.client = None
         self.address: str | None = None
         self.subscribed: dict[int, object] = {}   # handle -> char
         self.sse: set[asyncio.Queue] = set()
         self.lock = asyncio.Lock()                # sérialise les opérations BLE
+
+    def new_client(self, address):
+        if self.backend == "bluepy":
+            return bt.load_bluepy().BluepyClient(address, iface=int(self.iface), timeout=15)
+        return BleakClient(address, timeout=15, disconnected_callback=self._on_disconnect,
+                           **self.adapter_kw)
+
+    async def do_scan(self, timeout, active):
+        if self.backend == "bluepy":
+            return await bt.load_bluepy().scan(timeout, self.iface)
+        return await bt.scan_bleak(timeout, self.adapter_kw, passive=not active)
 
     def broadcast(self, kind: str, payload: dict):
         for q in list(self.sse):
@@ -87,7 +103,7 @@ async def api_scan(request):
     timeout = float(body.get("timeout", 6))
     try:
         async with st.lock:
-            found = await bt.scan_bleak(timeout, st.adapter_kw, passive=not active)
+            found = await st.do_scan(timeout, active)
     except Exception as e:  # noqa: BLE001
         return web.json_response({"ok": False, "error": str(e)})
     found.sort(key=lambda d: d["rssi"] if d["rssi"] is not None else -999, reverse=True)
@@ -105,8 +121,7 @@ async def api_connect(request):
             with suppress(Exception):
                 await st.client.disconnect()
         st.subscribed.clear()
-        client = BleakClient(address, timeout=15, disconnected_callback=st._on_disconnect,
-                             **st.adapter_kw)
+        client = st.new_client(address)
         try:
             await client.connect()
         except Exception as e:  # noqa: BLE001
@@ -218,6 +233,7 @@ async def api_subscribe(request):
                 chars.append(bt.notify_target(st.client, kind, obj))
             except Exception:  # noqa: BLE001
                 continue
+    bluepy = st.backend == "bluepy"
     results = []
     async with st.lock:
         for char in chars:
@@ -226,9 +242,20 @@ async def api_subscribe(request):
                 results.append({"handle": h, "ok": True, "already": True})
                 continue
             try:
-                await st.client.start_notify(char, st._on_notify)
+                mode = "cccd"
+                if bluepy:
+                    # bluepy : abonnement normal (CCCD) si possible, sinon écoute
+                    # NON SOLLICITÉE — capte ce que l'appareil pousse même s'il
+                    # n'annonce pas notify/indicate (les flags peuvent mentir).
+                    try:
+                        await st.client.start_notify(char, st._on_notify, enable_cccd=True)
+                    except Exception:  # noqa: BLE001
+                        await st.client.start_notify(char, st._on_notify, enable_cccd=False)
+                        mode = "unsolicited"
+                else:
+                    await st.client.start_notify(char, st._on_notify)
                 st.subscribed[h] = char
-                results.append({"handle": h, "ok": True})
+                results.append({"handle": h, "ok": True, "mode": mode})
             except Exception as e:  # noqa: BLE001
                 results.append({"handle": h, "ok": False, "error": str(e)[:80]})
     ok = sum(1 for r in results if r["ok"])
@@ -257,7 +284,8 @@ async def api_status(request):
     st = request.app["state"]
     connected = st.client is not None and st.client.is_connected
     return web.json_response({"ok": True, "connected": connected, "address": st.address,
-                             "subscribed": sorted(st.subscribed)})
+                             "subscribed": sorted(st.subscribed), "backend": st.backend,
+                             "unsolicited": st.backend == "bluepy"})
 
 
 async def api_events(request):
@@ -289,9 +317,9 @@ async def index(request):
     return web.Response(text=html, content_type="text/html")
 
 
-def build_app(iface="0"):
+def build_app(iface="0", backend="bleak"):
     app = web.Application()
-    app["state"] = State(iface)
+    app["state"] = State(iface, backend)
     app.add_routes([
         web.get("/", index),
         web.get("/api/events", api_events),
@@ -313,12 +341,23 @@ def main():
     ap.add_argument("--host", default="127.0.0.1", help="Adresse d'écoute (défaut : 127.0.0.1)")
     ap.add_argument("--port", type=int, default=8765, help="Port (défaut : 8765)")
     ap.add_argument("--iface", default="0", help="Interface HCI (Linux ; défaut : 0)")
+    ap.add_argument("--backend", choices=("bleak", "bluepy"), default="bleak",
+                    help="bluepy (Linux + sudo) capte aussi les notifications NON SOLLICITÉES "
+                         "sur n'importe quelle caractéristique ; défaut : bleak")
     args = ap.parse_args()
     if args.host not in ("127.0.0.1", "localhost", "::1"):
         print(f"⚠️  Écoute sur {args.host} : accessible depuis le réseau. "
               "Cet outil permet lecture/écriture BLE sans auth — à n'utiliser que local.")
-    print(f"▶ Interface BLE sur http://{args.host}:{args.port}  (Ctrl+C pour arrêter)")
-    web.run_app(build_app(args.iface), host=args.host, port=args.port, print=None)
+    if args.backend == "bluepy":
+        if not bt.IS_LINUX:
+            print("[ERROR] --backend bluepy n'est disponible que sous Linux.")
+            raise SystemExit(1)
+        if hasattr(os, "geteuid") and os.geteuid() != 0:
+            print("⚠️  --backend bluepy exige les droits root : relance avec "
+                  "« sudo python3 ble_web.py --backend bluepy ». Sans sudo, scan/"
+                  "connexion échoueront.")
+    print(f"▶ Interface BLE ({args.backend}) sur http://{args.host}:{args.port}  (Ctrl+C pour arrêter)")
+    web.run_app(build_app(args.iface, args.backend), host=args.host, port=args.port, print=None)
 
 
 if __name__ == "__main__":

@@ -98,6 +98,7 @@ border:1px solid var(--border);border-radius:7px;padding:.45rem;font:inherit}
   <h1>🛰️ ble_tools</h1>
   <span class="dot" id="connDot"></span><span id="connTxt" class="muted">déconnecté</span>
   <span class="grow"></span>
+  <span class="b" id="backendTag" title=""></span>
   <span class="fbhint">clic droit = ✏️ signaler un changement</span>
   <span class="dot live" id="sseDot"></span><span class="muted" style="font-size:.8rem">live</span>
 </header>
@@ -278,7 +279,9 @@ async function toggleSub(h){
     if(ct)ct.innerHTML='<span class="muted">désabonné</span>';return;}
   const r=await api('/api/subscribe',{handles:[h]});updSubs(r);
   const res=(r.results||[]).find(x=>x.handle===h);
-  if(res&&res.ok){if(ct)ct.innerHTML='<span class="muted">📡 abonné</span>';if(b)b.title='abonné (clic = stop)';}
+  if(res&&res.ok){const uns=res.mode==='unsolicited';
+    if(ct)ct.innerHTML='<span class="muted">'+(uns?'📡 écoute non sollicitée (bluepy)':'📡 abonné')+'</span>';
+    if(b)b.title=uns?'écoute non sollicitée via bluepy (clic = stop)':'abonné (clic = stop)';}
   else{const m=subErrMsg(res&&res.error);
     if(ct)ct.innerHTML='<span class="err">✗ '+esc(m)+'</span>';
     if(b){b.title=m;b.classList.remove('flasherr');void b.offsetWidth;b.classList.add('flasherr');}}
@@ -311,7 +314,12 @@ function startSSE(){const es=new EventSource('/api/events');
     else if(ev.kind==='status'&&ev.connected===false&&!$('#deviceView').classList.contains('hidden')){
       stopAuto();$('#deviceView').classList.add('hidden');$('#scanView').classList.remove('hidden');setConn(false);}};
 }
+let BACKEND='bleak';
 (async()=>{startSSE();const st=await api('/api/status',{});
+  BACKEND=st.backend||'bleak';
+  const bt=$('#backendTag');bt.textContent='backend : '+BACKEND;
+  bt.title=st.unsolicited?'bluepy : capte aussi les notifications NON SOLLICITÉES (flags ignorés)':'bleak : abonnement seulement si notify/indicate + CCCD';
+  if(st.unsolicited)bt.style.color='var(--sub)';
   if(st.connected){const res=await api('/api/connect',{address:st.address});if(res.ok)openDevice(res);}})();
 
 /* ===== Feedback : clic droit sur un élément pour décrire un changement ===== */

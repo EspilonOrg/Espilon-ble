@@ -859,6 +859,17 @@ Lancer **depuis le dossier du dépôt** (`ble_web.html` doit être à côté).
   celles qui n'annoncent pas** notify/indicate — réflexe pentest, les flags
   peuvent mentir. Celles qui refusent sont signalées, les autres crachent leurs
   notifications (flux **SSE** temps réel).
+- **Backend bluepy — notifications non sollicitées.** En bleak, s'abonner exige
+  que la caractéristique annonce notify/indicate et ait un CCCD ; sinon BlueZ
+  refuse. Avec **bluepy**, on peut écouter les notifications **non sollicitées** :
+  l'appareil peut en émettre même sans les annoncer, et bluepy les laisse passer
+  (pas de CCCD écrit). Lance alors le serveur en bluepy (Linux + `sudo`) :
+  ```
+  sudo python3 ble_web.py --backend bluepy
+  ```
+  L'abonnement tente d'abord le CCCD normal, puis **retombe sur l'écoute non
+  sollicitée** — chaque ligne indique « 📡 écoute non sollicitée (bluepy) » le cas
+  échéant. Le backend actif est affiché dans l'en-tête.
 - **Journal** (panneau de droite) : l'historique **dans le temps** — n'y
   apparaissent que les **changements** de valeur et les **notifications**, chacun
   horodaté et tagué de son handle. La ligne du tableau **flashe** quand sa valeur
