@@ -211,6 +211,7 @@ function openDevice(res){
   for(const k in latest)delete latest[k];
   for(const svc of res.gatt.services)for(const ch of svc.characteristics){
     ch.service=svc.name;chars.push(ch);charByH[ch.handle]=ch;charByH[ch.value_handle]=ch;}
+  chars.sort((a,b)=>a.handle-b.handle);   // handles dans l'ordre croissant
   $('#dAddr').textContent=res.address;$('#dMtu').textContent='MTU '+(res.mtu||'?');
   setConn(true,res.address);
   $('#scanView').classList.add('hidden');$('#deviceView').classList.remove('hidden');
