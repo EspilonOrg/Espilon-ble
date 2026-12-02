@@ -247,12 +247,16 @@ function renderTable(){
 
 /* ---- LECTURES / CHANGEMENTS ---- */
 function record(h,hex,ascii,kind){
-  const prev=latest[h],chg=!prev||prev.hex!==hex;
+  // Notification -> uniquement dans le journal (ne touche pas la valeur du tableau).
+  if(kind==='notif'){journal(h,hex,ascii,'notif');return;}
+  // Lecture -> met à jour la valeur live du tableau. On ne journalise QUE les
+  // vrais changements : la 1re lecture (pas de valeur avant) remplit juste la table.
+  const prev=latest[h], chg=prev&&prev.hex!==hex;
   latest[h]={hex,ascii};
   const v=$('#v-'+h);if(v)v.innerHTML=fmtVal(hex,ascii);
-  if(chg){const ct=$('#ct-'+h);if(ct)ct.textContent='↯ '+new Date().toLocaleTimeString();}
-  if(chg||kind==='notif'){const tr=$('#tr-'+h);if(tr){tr.classList.remove('flash');void tr.offsetWidth;tr.classList.add('flash');}
-    journal(h,hex,ascii,kind==='notif'?'notif':'changé');}
+  if(chg){const ct=$('#ct-'+h);if(ct)ct.textContent='↯ '+new Date().toLocaleTimeString();
+    const tr=$('#tr-'+h);if(tr){tr.classList.remove('flash');void tr.offsetWidth;tr.classList.add('flash');}
+    journal(h,hex,ascii,'changé');}
 }
 function readErr(h,msg){const v=$('#v-'+h);if(v)v.innerHTML='<span class="err">'+esc(msg)+'</span>';}
 async function readChar(h){const r=await api('/api/read',{handle:h});r.ok?record(h,r.hex,r.ascii,'read'):readErr(h,r.error);}
