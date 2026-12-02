@@ -62,7 +62,8 @@ tbody tr.flash{animation:fl 1s}
 td.props{max-width:96px;line-height:1.35}
 .props span{display:inline-block;font-family:ui-monospace,monospace;font-weight:700;font-size:.74rem;
 min-width:1.1em;text-align:center;background:var(--chip);border-radius:4px;padding:.02em .25em;margin:0 .12em .12em 0;cursor:help}
-.val{font-family:ui-monospace,monospace;font-size:.8rem;word-break:break-all;max-width:360px}
+td.vcol{width:99%}   /* la colonne Valeur prend l'espace restant */
+.val{font-family:ui-monospace,monospace;font-size:.8rem;overflow-wrap:anywhere}
 .val .asc{color:var(--muted)}.val .ct{color:var(--muted);font-size:.72rem;white-space:nowrap}
 .hexpfx{color:var(--sub);font-weight:700}.hexv{color:var(--open)}
 .chgt{color:var(--accent);font-weight:600}
@@ -262,7 +263,7 @@ function renderTable(){
       <td class="hnd">${hx(h)}</td>
       <td><div class="cnm">${esc(ch.name)}</div><div class="csvc">${esc(ch.service||'')}</div></td>
       <td class="props">${props}</td>
-      <td><div class="val"><span id="v-${h}">${canR?'<span class="muted">…</span>':'<span class="muted">non lisible</span>'}</span>
+      <td class="vcol"><div class="val"><span id="v-${h}">${canR?'<span class="muted">…</span>':'<span class="muted">non lisible</span>'}</span>
           <span class="ct" id="ct-${h}"></span></div></td>
       <td>${canW?`<div class="wcell"><input type="text" id="w-${h}" placeholder="ascii ou 0x…"
             onkeydown="if(event.key==='Enter')writeChar(${h})">
