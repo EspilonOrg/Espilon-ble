@@ -126,8 +126,8 @@ border:1px solid var(--border);border-radius:7px;padding:.45rem;font:inherit}
     <button class="sm" onclick="subscribeAll()" title="tente chaque caractéristique, même non annoncée">📡 Tout</button>
     <button class="sec sm" onclick="unsubAll()">désabo</button>
     <span style="width:1px;height:20px;background:var(--border)"></span>
-    <label>écrire en <select id="gfmt"><option value="hex">hex</option><option value="ascii">ascii</option></select></label>
-    <label><input type="checkbox" id="gresp" checked> réponse</label>
+    <span class="fbhint">écriture : ascii, ou <code>0x…</code> = hex</span>
+    <label><input type="checkbox" id="gresp" checked> avec réponse</label>
     <button class="sec sm" onclick="toggleJournal()">Journal</button>
   </div>
   <div class="dbody">
@@ -235,7 +235,7 @@ function renderTable(){
       <td class="props">${props}</td>
       <td><div class="val"><span id="v-${h}">${canR?'<span class="muted">…</span>':'<span class="muted">non lisible</span>'}</span>
           <span class="ct" id="ct-${h}"></span></div></td>
-      <td>${canW?`<div class="wcell"><input type="text" id="w-${h}" placeholder="valeur">
+      <td>${canW?`<div class="wcell"><input type="text" id="w-${h}" placeholder="ascii ou 0x…">
           <button class="sm" onclick="writeChar(${h})">Écr</button></div>`:'<span class="muted">—</span>'}</td>
       <td><button class="iconbtn sm" id="s-${h}" onclick="toggleSub(${h})">📡</button>
           ${canR?`<button class="iconbtn sm" onclick="readChar(${h})" title="lire">↻</button>`:''}</td>
@@ -260,8 +260,10 @@ async function readAll(){
   for(const it of r.values){it.ok?record(it.handle,it.hex,it.ascii,'read'):readErr(it.handle,it.error);}
 }
 async function writeChar(h){
-  const r=await api('/api/write',{handle:h,data:$('#w-'+h).value,format:$('#gfmt').value,response:$('#gresp').checked});
-  const ct=$('#ct-'+h);if(ct)ct.innerHTML=r.ok?`<span class="muted">✓ écrit ${r.wrote} o</span>`:'<span class="err">'+esc(r.error)+'</span>';
+  let val=$('#w-'+h).value, fmt='ascii';
+  if(/^0x/i.test(val)){fmt='hex';val=val.slice(2);}   // préfixe 0x -> hex, sinon ascii
+  const r=await api('/api/write',{handle:h,data:val,format:fmt,response:$('#gresp').checked});
+  const ct=$('#ct-'+h);if(ct)ct.innerHTML=r.ok?`<span class="muted">✓ écrit ${r.wrote} o (${fmt})</span>`:'<span class="err">'+esc(r.error)+'</span>';
 }
 
 /* ---- AUTO 5s ---- */
