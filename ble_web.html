@@ -7,87 +7,75 @@
 <style>
 :root{--bg:#0f1115;--fg:#e8e8ea;--muted:#9aa0a6;--border:#2a2d33;--card:#171a1f;
 --head:#14171c;--panel:#1a1e24;--accent:#60a5fa;--open:#fbbf24;--secure:#4ade80;
---danger:#f87171;--sub:#a78bfa;--chip:#232833;--sel:#243043}
+--danger:#f87171;--sub:#a78bfa;--chip:#232833;--sel:#1e2735;--chg:#2b3350}
 @media(prefers-color-scheme:light){:root{--bg:#f4f5f7;--fg:#1a1a1a;--muted:#667;
 --border:#dfe1e6;--card:#fff;--head:#fff;--panel:#fff;--accent:#2563eb;--open:#b45309;
---secure:#15803d;--danger:#dc2626;--sub:#7c3aed;--chip:#eceef2;--sel:#e3edfd}}
-*{box-sizing:border-box}
-html,body{height:100%}
+--secure:#15803d;--danger:#dc2626;--sub:#7c3aed;--chip:#eceef2;--sel:#e9f0fd;--chg:#fff7e0}}
+*{box-sizing:border-box}html,body{height:100%}
 body{margin:0;background:var(--bg);color:var(--fg);
-font:14px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;
+font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;
 display:flex;flex-direction:column;height:100vh;overflow:hidden}
 code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.85em}
-button{font:inherit;cursor:pointer;background:var(--accent);color:#fff;border:0;
-border-radius:8px;padding:.45rem .85rem}
+button{font:inherit;cursor:pointer;background:var(--accent);color:#fff;border:0;border-radius:7px;padding:.4rem .75rem}
 button.sec{background:var(--chip);color:var(--fg)}
-button.sm{padding:.25rem .55rem;font-size:.82rem;border-radius:6px}
-button.danger{background:var(--danger)}
+button.sm{padding:.2rem .5rem;font-size:.82rem;border-radius:6px}
 button:disabled{opacity:.5;cursor:not-allowed}
-input,select{font:inherit;background:var(--bg);color:var(--fg);
-border:1px solid var(--border);border-radius:7px;padding:.4rem .55rem}
-label{font-size:.85rem;color:var(--muted);display:inline-flex;align-items:center;gap:.35rem}
-.chip{background:var(--chip);border-radius:5px;padding:.08em .4em;font-size:.8em}
+input,select{font:inherit;background:var(--bg);color:var(--fg);border:1px solid var(--border);border-radius:6px;padding:.3rem .45rem}
+label{font-size:.85rem;color:var(--muted);display:inline-flex;align-items:center;gap:.3rem}
 .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
-.grow{flex:1}.muted{color:var(--muted)}.err{color:var(--danger)}
-.hidden{display:none!important}
-
-/* top bar */
-header{display:flex;align-items:center;gap:12px;padding:10px 16px;background:var(--head);
-border-bottom:1px solid var(--border);flex-wrap:wrap;flex:0 0 auto}
-header h1{font-size:1.05rem;margin:0}
+.grow{flex:1}.muted{color:var(--muted)}.err{color:var(--danger)}.hidden{display:none!important}
 .dot{width:8px;height:8px;border-radius:50%;background:var(--muted);display:inline-block}
 .dot.on{background:var(--secure)}.dot.live{background:var(--accent)}
+.b{font-size:.72rem;border-radius:5px;padding:.05em .4em;background:var(--chip)}
+.b.ok{background:color-mix(in srgb,var(--secure) 25%,transparent);color:var(--secure)}
+.b.no{background:color-mix(in srgb,var(--danger) 22%,transparent);color:var(--danger)}
 
-/* generic view area fills remaining height */
+header{display:flex;align-items:center;gap:10px;padding:9px 14px;background:var(--head);
+border-bottom:1px solid var(--border);flex-wrap:wrap;flex:0 0 auto}
+header h1{font-size:1.02rem;margin:0}
+
 .view{flex:1 1 auto;min-height:0;display:flex;flex-direction:column}
-
-/* SCAN view */
-#scanView{padding:16px;overflow:auto}
-.toolbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:12px;
-position:sticky;top:-16px;background:var(--bg);padding:6px 0;z-index:2}
-.devlist{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:10px}
-.dev{display:flex;gap:10px;align-items:center;padding:.6rem .7rem;border:1px solid var(--border);
+#scanView{padding:14px;overflow:auto}
+.toolbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:12px}
+.devlist{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:10px}
+.dev{display:flex;gap:10px;align-items:center;padding:.55rem .7rem;border:1px solid var(--border);
 border-radius:10px;cursor:pointer;background:var(--card)}
 .dev:hover{border-color:var(--accent);background:var(--sel)}
-.dev .nm{font-weight:600}.dev .meta{color:var(--muted);font-size:.8rem}
-.dev .rssi{margin-left:auto;font-variant-numeric:tabular-nums;color:var(--muted);white-space:nowrap}
+.dev .nm{font-weight:600}.dev .meta{color:var(--muted);font-size:.8rem;margin-top:.1rem}
+.dev .rssi{margin-left:auto;color:var(--muted);white-space:nowrap;font-variant-numeric:tabular-nums}
 
-/* DEVICE view : master-detail */
-#deviceView{flex-direction:row;overflow:hidden}
-aside{flex:0 0 330px;border-right:1px solid var(--border);display:flex;flex-direction:column;min-height:0;background:var(--panel)}
-aside .ahead{padding:10px 12px;border-bottom:1px solid var(--border);display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-.clist{overflow:auto;flex:1 1 auto}
-.ci{padding:.5rem .7rem;border-bottom:1px solid var(--border);cursor:pointer;display:flex;gap:8px;align-items:center}
-.ci:hover{background:var(--sel)}.ci.sel{background:var(--sel);box-shadow:inset 3px 0 0 var(--accent)}
-.ci .h{font-family:ui-monospace,monospace;font-size:.78rem;color:var(--muted)}
-.ci .nm{font-weight:600;font-size:.86rem;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.ci .pv{font-family:ui-monospace,monospace;font-size:.72rem;color:var(--muted);max-width:100%;
-white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.ci .subdot{width:7px;height:7px;border-radius:50%;background:transparent;border:1px solid var(--border)}
-.ci.sub .subdot{background:var(--sub);border-color:var(--sub)}
-.ci.flash{animation:fl .9s}
-@keyframes fl{from{background:var(--accent)}to{}}
+/* device = barre + corps (tableau + journal) */
+#dbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:9px 14px;
+border-bottom:1px solid var(--border);background:var(--panel);flex:0 0 auto}
+.dbody{flex:1 1 auto;min-height:0;display:flex}
+.tablewrap{flex:1 1 auto;overflow:auto;min-width:0}
+table{border-collapse:collapse;width:100%;font-size:.86rem}
+thead th{position:sticky;top:0;background:var(--head);text-align:left;padding:.4rem .6rem;
+border-bottom:1px solid var(--border);white-space:nowrap;z-index:1;font-size:.78rem;color:var(--muted);text-transform:uppercase;letter-spacing:.03em}
+tbody td{padding:.35rem .6rem;border-bottom:1px solid var(--border);vertical-align:middle}
+tbody tr:hover{background:var(--sel)}
+tbody tr.sub{box-shadow:inset 3px 0 0 var(--sub)}
+tbody tr.flash{animation:fl 1s}
+@keyframes fl{from{background:var(--chg)}to{}}
+.hnd{font-family:ui-monospace,monospace;color:var(--muted);white-space:nowrap}
+.cnm{font-weight:600}.csvc{color:var(--muted);font-size:.74rem}
+.props span{display:inline-block;font-size:.68rem;background:var(--chip);border-radius:4px;padding:.02em .3em;margin:0 .1em .1em 0}
+.val{font-family:ui-monospace,monospace;font-size:.8rem;word-break:break-all;max-width:360px}
+.val .asc{color:var(--muted)}.val .ct{color:var(--muted);font-size:.72rem;white-space:nowrap}
+.wcell{display:flex;gap:4px;align-items:center}.wcell input{width:120px}
+.iconbtn{background:var(--chip);color:var(--fg);padding:.15rem .4rem}
 
-main{flex:1 1 auto;min-height:0;overflow:auto;padding:16px}
-.detail .dh{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap;margin-bottom:.3rem}
-.detail .dh .nm{font-size:1.1rem;font-weight:700}
-.props span{display:inline-block;font-size:.72rem;background:var(--chip);border-radius:4px;padding:.03em .35em;margin-left:.2em}
-.box{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:12px;margin:12px 0}
-.box h3{margin:0 0 .5rem;font-size:.82rem;text-transform:uppercase;letter-spacing:.04em;color:var(--muted)}
-.cur{font-family:ui-monospace,monospace;font-size:1rem;word-break:break-all}
-.cur .asc{color:var(--muted)}
-.cur.flash{animation:fl .9s}
-.writerow{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-.writerow input[type=text]{flex:1;min-width:140px}
-/* history timeline */
-.hist{max-height:42vh;overflow:auto;font-family:ui-monospace,monospace;font-size:.82rem}
-.hist .h{display:flex;gap:10px;padding:.3rem .1rem;border-bottom:1px solid var(--border)}
-.hist .h.chg{background:color-mix(in srgb,var(--accent) 12%,transparent)}
-.hist .t{color:var(--muted);white-space:nowrap}
-.hist .k{font-size:.7rem;padding:.02em .3em;border-radius:4px;background:var(--chip)}
-.hist .v{flex:1;word-break:break-all}.hist .v .asc{color:var(--muted)}
-.placeholder{color:var(--muted);text-align:center;margin-top:18vh;font-size:1rem}
-.warn{font-size:.78rem;color:var(--open);margin:.2rem 0 0}
+aside.journal{flex:0 0 300px;border-left:1px solid var(--border);display:flex;flex-direction:column;background:var(--panel)}
+aside.journal.hid{display:none}
+.jhead{padding:.5rem .7rem;border-bottom:1px solid var(--border);display:flex;gap:8px;align-items:center}
+.jlist{overflow:auto;flex:1 1 auto;font-family:ui-monospace,monospace;font-size:.78rem}
+.je{padding:.3rem .6rem;border-bottom:1px solid var(--border)}
+.je .top{display:flex;gap:8px;align-items:baseline}
+.je .h{color:var(--sub);font-weight:600}.je .tag{font-size:.65rem;padding:.02em .3em;border-radius:4px;background:var(--chip)}
+.je .tag.notif{background:color-mix(in srgb,var(--sub) 25%,transparent);color:var(--sub)}
+.je .ts{margin-left:auto;color:var(--muted)}.je .v{word-break:break-all}.je .v .asc{color:var(--muted)}
+.placeholder{color:var(--muted);text-align:center;margin-top:12vh}
+@media(max-width:820px){.dbody{flex-direction:column}aside.journal{flex-basis:200px;border-left:0;border-top:1px solid var(--border)}}
 </style>
 </head>
 <body>
@@ -104,51 +92,67 @@ main{flex:1 1 auto;min-height:0;overflow:auto;padding:16px}
   <div class="toolbar">
     <button id="scanBtn" onclick="scan()">Scanner</button>
     <label><input type="checkbox" id="active" checked> actif</label>
-    <label>durée <input type="number" id="timeout" value="6" min="2" max="30" style="width:3.5rem"> s</label>
-    <input type="text" id="filter" placeholder="filtrer (nom ou adresse)" oninput="renderDevices()" style="min-width:200px">
-    <span class="grow"></span>
-    <span id="scanMsg" class="muted"></span>
+    <label>durée <input type="number" id="timeout" value="6" min="2" max="30" style="width:3.4rem"> s</label>
+    <input type="text" id="filter" placeholder="filtrer (nom/adresse)" oninput="renderDevices()" style="min-width:190px">
+    <span class="grow"></span><span id="scanMsg" class="muted"></span>
   </div>
-  <div class="devlist" id="devices"></div>
+  <div class="devlist" id="devices"><p class="muted">Lance un scan pour voir les appareils.</p></div>
 </section>
 
 <!-- ===== DEVICE ===== -->
 <section class="view hidden" id="deviceView">
-  <aside>
-    <div class="ahead">
-      <button class="sec sm" onclick="disconnect()">← Appareils</button>
-      <span class="grow"></span>
-      <button class="sm" onclick="subscribeAll()" title="tente chaque caractéristique, même non annoncée">📡 tout</button>
-      <button class="sec sm" onclick="unsubAll()">✕</button>
+  <div id="dbar">
+    <button class="sec sm" onclick="disconnect()">← Appareils</button>
+    <code id="dAddr"></code><span class="b" id="dMtu"></span>
+    <span class="grow"></span>
+    <button class="sm" onclick="readAll()">🔄 Lire tout</button>
+    <label><input type="checkbox" id="auto" onchange="toggleAuto()"> auto 5 s</label>
+    <button class="sm" onclick="subscribeAll()" title="tente chaque caractéristique, même non annoncée">📡 Tout</button>
+    <button class="sec sm" onclick="unsubAll()">désabo</button>
+    <span style="width:1px;height:20px;background:var(--border)"></span>
+    <label>écrire en <select id="gfmt"><option value="hex">hex</option><option value="ascii">ascii</option></select></label>
+    <label><input type="checkbox" id="gresp" checked> réponse</label>
+    <button class="sec sm" onclick="toggleJournal()">Journal</button>
+  </div>
+  <div class="dbody">
+    <div class="tablewrap">
+      <table><thead><tr>
+        <th>Handle</th><th>Caractéristique</th><th>Props</th><th>Valeur (live)</th><th>Écrire</th><th>📡</th>
+      </tr></thead><tbody id="ctbody"></tbody></table>
     </div>
-    <div class="ahead" style="border-top:0">
-      <code id="dAddr"></code><span class="chip" id="dMtu"></span>
-    </div>
-    <div class="clist" id="clist"></div>
-  </aside>
-  <main>
-    <div id="detail"><div class="placeholder">Choisis une caractéristique à gauche.</div></div>
-  </main>
+    <aside class="journal" id="journal">
+      <div class="jhead"><b style="font-size:.85rem">Journal</b>
+        <span class="muted" id="jcount" style="font-size:.78rem">0</span>
+        <span class="grow"></span><button class="sec sm" onclick="clearJournal()">vider</button></div>
+      <div class="jlist" id="jlist"><div class="placeholder">Changements & notifications apparaîtront ici.</div></div>
+    </aside>
+  </div>
 </section>
 
 <script>
-const $ = s => document.querySelector(s);
-const esc = s => String(s).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
-const hx = h => '0x'+Number(h).toString(16).padStart(4,'0');
-let devices=[], chars=[], charByH={}, subscribed=new Set(), selected=null;
-const history={}, latest={};   // handle -> [{ts,hex,ascii,kind}] / {hex,ascii}
-const HIST_MAX=60;
+const $=s=>document.querySelector(s);
+const esc=s=>String(s).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+const hx=h=>'0x'+Number(h).toString(16).padStart(4,'0');
+let devices=[],chars=[],charByH={},subscribed=new Set(),autoTimer=null;
+const latest={};let jN=0;
 
-async function api(p,b){const r=await fetch(p,{method:'POST',
-  headers:{'Content-Type':'application/json'},body:JSON.stringify(b||{})});return r.json();}
+async function api(p,b){const r=await fetch(p,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b||{})});return r.json();}
 
-/* ---------- SCAN ---------- */
+/* ---- SCAN ---- */
 async function scan(){
   const btn=$('#scanBtn');btn.disabled=true;$('#scanMsg').textContent='scan…';
   const res=await api('/api/scan',{active:$('#active').checked,timeout:+$('#timeout').value});
   btn.disabled=false;
   if(!res.ok){$('#scanMsg').innerHTML='<span class=err>'+esc(res.error)+'</span>';return;}
   devices=res.devices;$('#scanMsg').textContent=devices.length+' appareil(s)';renderDevices();
+}
+function connBadge(d){
+  if(d.connectable===true)return '<span class="b ok">connectable</span>';
+  if(d.connectable===false)return '<span class="b no">non-connectable</span>';
+  const f=d.flags||[];
+  if(f.some(x=>/discoverable/i.test(x)))return '<span class="b" title="'+esc(f.join(', '))+'">découvrable</span>';
+  if(f.length)return '<span class="b" title="'+esc(f.join(', '))+'">flags ✓</span>';
+  return '<span class="b">connectable ?</span>';
 }
 function renderDevices(){
   const f=($('#filter').value||'').toLowerCase();
@@ -158,158 +162,113 @@ function renderDevices(){
       <div style="min-width:0">
         <div class="nm">${esc(d.name||'<inconnu>')}</div>
         <div class="meta"><code>${esc(d.address)}</code> · ${esc(d.addr_type_raw||'?')}</div>
+        <div class="meta">${connBadge(d)}</div>
       </div>
       <div class="rssi">${d.rssi!=null?d.rssi+' dBm':''}</div>
-    </div>`).join('') || '<p class="muted">Aucun appareil — lance un scan.</p>';
+    </div>`).join('')||'<p class="muted">Aucun appareil.</p>';
 }
 
-/* ---------- CONNECT / VIEWS ---------- */
+/* ---- CONNECT / VIEWS ---- */
 async function connect(address){
   $('#scanMsg').textContent='connexion…';
   const res=await api('/api/connect',{address});
   if(!res.ok){$('#scanMsg').innerHTML='<span class=err>'+esc(res.error)+'</span>';return;}
-  $('#scanMsg').textContent='';
-  openDevice(res);
+  $('#scanMsg').textContent='';openDevice(res);
 }
 function openDevice(res){
-  chars=[];charByH={};subscribed=new Set(res.subscribed||[]);selected=null;
-  for(const k in history)delete history[k];for(const k in latest)delete latest[k];
-  for(const svc of res.gatt.services) for(const ch of svc.characteristics){
-    ch.service=svc.name;chars.push(ch);charByH[ch.handle]=ch;charByH[ch.value_handle]=ch;
-  }
+  chars=[];charByH={};subscribed=new Set(res.subscribed||[]);
+  for(const k in latest)delete latest[k];
+  for(const svc of res.gatt.services)for(const ch of svc.characteristics){
+    ch.service=svc.name;chars.push(ch);charByH[ch.handle]=ch;charByH[ch.value_handle]=ch;}
   $('#dAddr').textContent=res.address;$('#dMtu').textContent='MTU '+(res.mtu||'?');
   setConn(true,res.address);
   $('#scanView').classList.add('hidden');$('#deviceView').classList.remove('hidden');
-  renderClist();
-  $('#detail').innerHTML='<div class="placeholder">Choisis une caractéristique à gauche.</div>';
+  renderTable();readAll();            // lecture initiale = scan GATT
 }
-async function disconnect(){
-  await api('/api/disconnect',{});
-  $('#deviceView').classList.add('hidden');$('#scanView').classList.remove('hidden');
-  setConn(false);
-}
-function setConn(on,addr){
-  $('#connDot').classList.toggle('on',!!on);
-  $('#connTxt').textContent=on?('connecté · '+addr):'déconnecté';
-}
+async function disconnect(){stopAuto();await api('/api/disconnect',{});
+  $('#deviceView').classList.add('hidden');$('#scanView').classList.remove('hidden');setConn(false);}
+function setConn(on,addr){$('#connDot').classList.toggle('on',!!on);
+  $('#connTxt').textContent=on?('connecté · '+addr):'déconnecté';}
 
-/* ---------- CHAR LIST (master) ---------- */
-function renderClist(){
+/* ---- TABLE GLOBALE ---- */
+function renderTable(){
   let svc=null,html='';
   for(const ch of chars){
-    if(ch.service!==svc){svc=ch.service;html+=`<div class="ci" style="background:var(--head);cursor:default"><span class="nm muted" style="font-size:.78rem;text-transform:uppercase">${esc(svc)}</span></div>`;}
-    const lv=latest[ch.handle];
-    html+=`<div class="ci${selected===ch.handle?' sel':''}${subscribed.has(ch.handle)?' sub':''}" id="ci-${ch.handle}" onclick="select(${ch.handle})">
-      <span class="subdot"></span>
-      <span class="h">${hx(ch.handle)}</span>
-      <div style="min-width:0;flex:1">
-        <div class="nm">${esc(ch.name)}</div>
-        <div class="pv">${lv?esc(lv.ascii||lv.hex):'<span class="muted">— non lu —</span>'}</div>
-      </div>
-    </div>`;
+    const h=ch.handle;const canW=(ch.properties||[]).some(p=>/write/.test(p));
+    const canR=(ch.properties||[]).includes('read');
+    const props=(ch.properties||[]).map(p=>`<span>${esc(p)}</span>`).join('');
+    html+=`<tr id="tr-${h}" class="${subscribed.has(h)?'sub':''}">
+      <td class="hnd">${hx(h)}</td>
+      <td><div class="cnm">${esc(ch.name)}</div><div class="csvc">${esc(ch.service||'')}</div></td>
+      <td class="props">${props}</td>
+      <td><div class="val"><span id="v-${h}">${canR?'<span class="muted">…</span>':'<span class="muted">non lisible</span>'}</span>
+          <span class="ct" id="ct-${h}"></span></div></td>
+      <td>${canW?`<div class="wcell"><input type="text" id="w-${h}" placeholder="valeur">
+          <button class="sm" onclick="writeChar(${h})">Écr</button></div>`:'<span class="muted">—</span>'}</td>
+      <td><button class="iconbtn sm" id="s-${h}" onclick="toggleSub(${h})">📡</button>
+          ${canR?`<button class="iconbtn sm" onclick="readChar(${h})" title="lire">↻</button>`:''}</td>
+    </tr>`;
   }
-  $('#clist').innerHTML=html;
-}
-function select(h){selected=h;renderClist();renderDetail();}
-
-/* ---------- DETAIL ---------- */
-function renderDetail(){
-  const ch=charByH[selected];if(!ch)return;
-  const props=(ch.properties||[]).map(p=>`<span>${esc(p)}</span>`).join('');
-  const descs=(ch.descriptors||[]).map(d=>`${esc(d.name)} <code>${hx(d.handle)}</code>`).join(' · ');
-  const sub=subscribed.has(ch.handle);
-  $('#detail').innerHTML=`
-   <div class="detail">
-    <div class="dh">
-      <span class="nm">${esc(ch.name)}</span>
-      <code>${hx(ch.handle)}</code><span class="props">${props}</span>
-      <span class="grow"></span>
-      <button class="sm ${sub?'':'sec'}" onclick="toggleSub(${ch.handle})">${sub?'📡 abonné — stop':"📡 s'abonner"}</button>
-    </div>
-    ${ch.service?`<div class="muted" style="font-size:.8rem">${esc(ch.service)} · UUID <code>${esc(ch.uuid)}</code></div>`:''}
-
-    <div class="box">
-      <h3>Valeur actuelle</h3>
-      <div class="row"><div class="cur grow" id="cur">${curHtml(ch.handle)}</div>
-        <button class="sec sm" onclick="readChar(${ch.handle})">Lire</button></div>
-    </div>
-
-    <div class="box">
-      <h3>Écrire</h3>
-      <div class="writerow">
-        <input type="text" id="win" placeholder="valeur">
-        <select id="wfmt"><option value="hex">hex</option><option value="ascii">ascii</option></select>
-        <label><input type="checkbox" id="wresp" checked> avec réponse</label>
-        <button class="sm" onclick="writeChar(${ch.handle})">Écrire</button>
-      </div>
-      <div id="wmsg" class="muted" style="font-size:.82rem;margin-top:.3rem"></div>
-    </div>
-
-    <div class="box">
-      <h3>Historique (dans le temps) <span class="muted" style="text-transform:none">· lectures + notifications, plus récent en haut</span></h3>
-      <div class="hist" id="hist">${histHtml(ch.handle)}</div>
-    </div>
-    ${descs?`<div class="muted" style="font-size:.8rem">Descripteurs : ${descs}</div>`:''}
-   </div>`;
-}
-function curHtml(h){const lv=latest[h];return lv?`${esc(lv.hex)} <span class="asc">| ${esc(lv.ascii)}</span>`:'<span class="muted">— non lu —</span>';}
-function histHtml(h){
-  const a=history[h]||[];if(!a.length)return '<div class="muted">Aucune valeur encore. « Lire » ou abonne-toi.</div>';
-  return a.map(e=>`<div class="h${e.chg?' chg':''}"><span class="t">${e.t}</span>
-    <span class="k">${e.kind}</span><span class="v">${esc(e.hex)} <span class="asc">| ${esc(e.ascii)}</span></span></div>`).join('');
+  $('#ctbody').innerHTML=html;applySubClasses();
 }
 
+/* ---- LECTURES / CHANGEMENTS ---- */
 function record(h,hex,ascii,kind){
-  const prev=latest[h];const chg=!prev||prev.hex!==hex;
+  const prev=latest[h],chg=!prev||prev.hex!==hex;
   latest[h]={hex,ascii};
-  (history[h]=history[h]||[]).unshift({t:new Date().toLocaleTimeString(),hex,ascii,kind,chg});
-  if(history[h].length>HIST_MAX)history[h].length=HIST_MAX;
-  // maj liste
-  const ci=$('#ci-'+h);if(ci){ci.querySelector('.pv').innerHTML=esc(ascii||hex);
-    if(kind==='notif'){ci.classList.remove('flash');void ci.offsetWidth;ci.classList.add('flash');}}
-  // maj détail si sélectionné
-  if(selected===h){const cur=$('#cur');if(cur){cur.innerHTML=curHtml(h);
-      if(kind==='notif'){cur.classList.remove('flash');void cur.offsetWidth;cur.classList.add('flash');}}
-    const hi=$('#hist');if(hi)hi.innerHTML=histHtml(h);}
+  const v=$('#v-'+h);if(v)v.innerHTML=`${esc(hex)} <span class="asc">| ${esc(ascii)}</span>`;
+  if(chg){const ct=$('#ct-'+h);if(ct)ct.textContent='↯ '+new Date().toLocaleTimeString();}
+  if(chg||kind==='notif'){const tr=$('#tr-'+h);if(tr){tr.classList.remove('flash');void tr.offsetWidth;tr.classList.add('flash');}
+    journal(h,hex,ascii,kind==='notif'?'notif':'changé');}
 }
-
-async function readChar(h){
-  const res=await api('/api/read',{handle:h});
-  if(!res.ok){const cur=$('#cur');if(cur&&selected===h)cur.innerHTML='<span class=err>'+esc(res.error)+'</span>';return;}
-  record(h,res.hex,res.ascii,'read');
+function readErr(h,msg){const v=$('#v-'+h);if(v)v.innerHTML='<span class="err">'+esc(msg)+'</span>';}
+async function readChar(h){const r=await api('/api/read',{handle:h});r.ok?record(h,r.hex,r.ascii,'read'):readErr(h,r.error);}
+async function readAll(){
+  const r=await api('/api/read_all',{});if(!r.ok)return;
+  for(const it of r.values){it.ok?record(it.handle,it.hex,it.ascii,'read'):readErr(it.handle,it.error);}
 }
 async function writeChar(h){
-  const res=await api('/api/write',{handle:h,data:$('#win').value,format:$('#wfmt').value,response:$('#wresp').checked});
-  $('#wmsg').innerHTML=res.ok?`✓ écrit ${res.wrote} o`:'<span class=err>'+esc(res.error)+'</span>';
+  const r=await api('/api/write',{handle:h,data:$('#w-'+h).value,format:$('#gfmt').value,response:$('#gresp').checked});
+  const ct=$('#ct-'+h);if(ct)ct.innerHTML=r.ok?`<span class="muted">✓ écrit ${r.wrote} o</span>`:'<span class="err">'+esc(r.error)+'</span>';
 }
 
-/* ---------- SUBSCRIBE ---------- */
-async function toggleSub(h){subscribed.has(h)?await api('/api/unsubscribe',{handles:[h]}).then(r=>updSubs(r)):await api('/api/subscribe',{handles:[h]}).then(r=>updSubs(r));}
-async function subscribeAll(){const r=await api('/api/subscribe',{all:true});updSubs(r);
-  if(r.results){const ok=r.results.filter(x=>x.ok).length;$('#dMtu').textContent='MTU '+($('#dMtu').textContent.replace(/\D/g,'')||'?')+' · '+ok+' abonnées';}}
-async function unsubAll(){const r=await api('/api/unsubscribe',{all:true});updSubs(r);}
-function updSubs(r){if(!r.ok)return;subscribed=new Set(r.subscribed||[]);
-  for(const ch of chars){const ci=$('#ci-'+ch.handle);if(ci)ci.classList.toggle('sub',subscribed.has(ch.handle));}
-  if(selected!=null)renderDetail();}
+/* ---- AUTO 5s ---- */
+function toggleAuto(){$('#auto').checked?startAuto():stopAuto();}
+function startAuto(){stopAuto();readAll();autoTimer=setInterval(readAll,5000);}
+function stopAuto(){if(autoTimer){clearInterval(autoTimer);autoTimer=null;}if($('#auto'))$('#auto').checked=false;}
 
-/* ---------- SSE ---------- */
-function startSSE(){
-  const es=new EventSource('/api/events');
-  es.onopen=()=>$('#sseDot').classList.add('live');
-  es.onerror=()=>$('#sseDot').classList.remove('live');
+/* ---- SUBSCRIBE ---- */
+async function toggleSub(h){const r=subscribed.has(h)?await api('/api/unsubscribe',{handles:[h]}):await api('/api/subscribe',{handles:[h]});updSubs(r);}
+async function subscribeAll(){const r=await api('/api/subscribe',{all:true});updSubs(r);
+  if(r.results){const ok=r.results.filter(x=>x.ok).length;$('#dMtu').textContent=$('#dMtu').textContent.replace(/ · .*/,'')+' · '+ok+' abonnées';}}
+async function unsubAll(){updSubs(await api('/api/unsubscribe',{all:true}));}
+function updSubs(r){if(!r||!r.ok)return;subscribed=new Set(r.subscribed||[]);applySubClasses();}
+function applySubClasses(){for(const ch of chars){const tr=$('#tr-'+ch.handle),b=$('#s-'+ch.handle);
+  const on=subscribed.has(ch.handle);if(tr)tr.classList.toggle('sub',on);if(b)b.classList.toggle('sec',on);}}
+
+/* ---- JOURNAL ---- */
+function journal(h,hex,ascii,tag){
+  if(jN===0)$('#jlist').innerHTML='';jN++;$('#jcount').textContent=jN;
+  const div=document.createElement('div');div.className='je';
+  div.innerHTML=`<div class="top"><span class="h">${hx(h)}</span>
+    <span class="tag ${tag==='notif'?'notif':''}">${tag}</span>
+    <span class="ts">${new Date().toLocaleTimeString()}</span></div>
+    <div class="v">${esc(hex)} <span class="asc">| ${esc(ascii)}</span></div>`;
+  $('#jlist').prepend(div);
+}
+function clearJournal(){jN=0;$('#jcount').textContent='0';$('#jlist').innerHTML='<div class="placeholder">Changements & notifications apparaîtront ici.</div>';}
+function toggleJournal(){$('#journal').classList.toggle('hid');}
+
+/* ---- SSE ---- */
+function startSSE(){const es=new EventSource('/api/events');
+  es.onopen=()=>$('#sseDot').classList.add('live');es.onerror=()=>$('#sseDot').classList.remove('live');
   es.onmessage=e=>{const ev=JSON.parse(e.data);
     if(ev.kind==='notif'){const ch=charByH[ev.handle];if(ch)record(ch.handle,ev.hex,ev.ascii,'notif');}
-    else if(ev.kind==='status'&&ev.connected===false){
-      if(!$('#deviceView').classList.contains('hidden')){$('#deviceView').classList.add('hidden');$('#scanView').classList.remove('hidden');setConn(false);}
-    }};
+    else if(ev.kind==='status'&&ev.connected===false&&!$('#deviceView').classList.contains('hidden')){
+      stopAuto();$('#deviceView').classList.add('hidden');$('#scanView').classList.remove('hidden');setConn(false);}};
 }
-
-/* ---------- init ---------- */
-(async()=>{
-  startSSE();
-  const st=await api('/api/status',{});
-  if(st.connected){const res=await api('/api/connect',{address:st.address});if(res.ok)openDevice(res);}
-})();
+(async()=>{startSSE();const st=await api('/api/status',{});
+  if(st.connected){const res=await api('/api/connect',{address:st.address});if(res.ok)openDevice(res);}})();
 </script>
 </body>
 </html>

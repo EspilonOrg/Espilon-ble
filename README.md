@@ -845,17 +845,24 @@ python3 ble_web.py --port 9000 --iface 0
 
 Lancer **depuis le dossier du dépôt** (`ble_web.html` doit être à côté).
 
-- **Scan** → liste des appareils (nom, adresse, type, RSSI), triés par signal.
-  Coche *actif* si le scan passif n'est pas dispo (cf. mode expérimental BlueZ).
-- **Clic sur un appareil** → connexion + arbre GATT (services, caractéristiques,
-  propriétés, descripteurs).
-- Par caractéristique : **Lire** (affiche hex + ascii), **Écrire** (champ +
-  bascule hex/ascii + *avec réponse*), et un bouton **📡** pour s'abonner.
-- **📡 S'abonner à TOUT** : tente `start_notify` sur **chaque** caractéristique,
-  **même celles qui n'annoncent pas** notify/indicate — réflexe pentest, les
-  flags peuvent mentir. Celles qui refusent sont signalées, les autres crachent
-  leurs notifications. Le flux **live** (SSE) affiche chaque notification taguée
-  de son handle, et met à jour la valeur dans l'arbre.
+- **Scan** → liste des appareils (nom, adresse, type, RSSI, **connectabilité**
+  depuis les flags), triés par signal, avec un filtre nom/adresse. Coche *actif*
+  si le scan passif n'est pas dispo (cf. mode expérimental BlueZ).
+- **Clic sur un appareil** → **vue globale** : un tableau de **toutes** les
+  caractéristiques d'un coup (handle, nom, props, valeur, écriture, abonnement),
+  sans sous-menu à déplier.
+- **Lecture** : chaque valeur s'affiche en **hex + ascii**. **🔄 Lire tout**
+  relit tous les handles lisibles (comme un scan GATT), fait aussi une fois à la
+  connexion ; **auto 5 s** le relance en boucle pour suivre les changements.
+- **Écriture** inline par ligne (format global **hex/ascii** + *avec réponse*).
+- **📡 Tout** : tente `start_notify` sur **chaque** caractéristique, **même
+  celles qui n'annoncent pas** notify/indicate — réflexe pentest, les flags
+  peuvent mentir. Celles qui refusent sont signalées, les autres crachent leurs
+  notifications (flux **SSE** temps réel).
+- **Journal** (panneau de droite) : l'historique **dans le temps** — n'y
+  apparaissent que les **changements** de valeur et les **notifications**, chacun
+  horodaté et tagué de son handle. La ligne du tableau **flashe** quand sa valeur
+  change.
 
 > ⚠️ Le serveur n'écoute que sur **127.0.0.1** et permet lecture **et écriture**
 > BLE **sans authentification** : ne jamais l'exposer au réseau. C'est un outil

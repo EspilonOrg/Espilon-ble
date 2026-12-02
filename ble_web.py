@@ -179,6 +179,28 @@ def _all_chars(client):
     return [c for svc in client.services for c in svc.characteristics]
 
 
+async def api_read_all(request):
+    """Lit en une passe toutes les caractéristiques LISIBLES (comme un scan GATT).
+    Renvoie une valeur par handle ; sert au rafraîchissement périodique côté front."""
+    st = request.app["state"]
+    if st.client is None or not st.client.is_connected:
+        return web.json_response({"ok": False, "error": "pas connecté"})
+    out = []
+    async with st.lock:
+        for char in _all_chars(st.client):
+            if "read" not in char.properties:
+                continue
+            try:
+                data = bytes(await st.client.read_gatt_char(char))
+                out.append({"handle": char.handle, "ok": True,
+                            "hex": data.hex(), "ascii": _ascii(data)})
+            except Exception as e:  # noqa: BLE001
+                out.append({"handle": char.handle, "ok": False, "error": str(e)[:60]})
+            if not st.client.is_connected:
+                break
+    return web.json_response({"ok": True, "values": out})
+
+
 async def api_subscribe(request):
     """Abonne aux notifications. body.handles = liste, ou body.all = True pour
     TOUTES les caractéristiques (force : on ignore les propriétés annoncées)."""
@@ -278,6 +300,7 @@ def build_app(iface="0"):
         web.post("/api/connect", api_connect),
         web.post("/api/disconnect", api_disconnect),
         web.post("/api/read", api_read),
+        web.post("/api/read_all", api_read_all),
         web.post("/api/write", api_write),
         web.post("/api/subscribe", api_subscribe),
         web.post("/api/unsubscribe", api_unsubscribe),
