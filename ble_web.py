@@ -1,0 +1,302 @@
+#!/usr/bin/env python3
+"""Interface web locale pour ble_tools.
+
+Un petit serveur aiohttp (sur 127.0.0.1 par défaut) qui pilote le même moteur
+bleak que ble_tools.py : scanner, se connecter, explorer le GATT, lire/écrire
+(hex ou ascii), et s'abonner aux notifications — y compris « s'abonner à TOUT »
+(force, en ignorant les propriétés annoncées : réflexe pentest, les flags
+peuvent mentir). Les notifications arrivent en temps réel via un flux SSE.
+
+Lancement :  python3 ble_web.py            (http://127.0.0.1:8765)
+             python3 ble_web.py --port 9000 --iface 0
+
+⚠️ N'écoute que sur 127.0.0.1 : ne pas exposer au réseau (il permet lecture ET
+écriture BLE sans authentification). C'est un outil local de pentest.
+"""
+import argparse
+import asyncio
+import json
+import time
+from contextlib import suppress
+from pathlib import Path
+
+from aiohttp import web
+from bleak import BleakClient
+
+import ble_tools as bt
+
+HERE = Path(__file__).resolve().parent
+
+
+def _ascii(data: bytes) -> str:
+    """Rendu ascii imprimable (octets non imprimables -> '.')."""
+    return "".join(chr(b) if 32 <= b < 127 else "." for b in data)
+
+
+def _dev_json(e: dict) -> dict:
+    """Sérialise une entrée de scan (bytes -> hex) pour le front."""
+    return {
+        "address": e["address"],
+        "name": e["name"],
+        "addr_type": bt.classify_address(e["address"], e["addr_type"]),
+        "addr_type_raw": e["addr_type"],
+        "connectable": e["connectable"],
+        "rssi": e["rssi"],
+        "tx_power": e["tx_power"],
+        "appearance": bt.decode_appearance(e.get("appearance")),
+        "flags": bt.decode_ble_flags(e["flags"]) if e["flags"] is not None else None,
+        "service_uuids": [[w, lab] for w, lab in bt.categorize_uuids(e["service_uuids"])],
+        "manufacturer": {f"0x{cid:04x}": {"name": bt.company_name(cid), "hex": bytes(d).hex()}
+                         for cid, d in e["manufacturer_data"].items()},
+        "service_data": {str(u): bytes(d).hex() for u, d in e["service_data"].items()},
+    }
+
+
+class State:
+    def __init__(self, iface="0"):
+        self.iface = iface
+        self.adapter_kw = {"bluez": {"adapter": f"hci{iface}"}} if bt.IS_LINUX else {}
+        self.client: BleakClient | None = None
+        self.address: str | None = None
+        self.subscribed: dict[int, object] = {}   # handle -> char
+        self.sse: set[asyncio.Queue] = set()
+        self.lock = asyncio.Lock()                # sérialise les opérations BLE
+
+    def broadcast(self, kind: str, payload: dict):
+        for q in list(self.sse):
+            with suppress(Exception):  # file pleine : on laisse tomber l'event
+                q.put_nowait({"kind": kind, **payload})
+
+    def _on_notify(self, sender, data: bytes):
+        handle = getattr(sender, "handle", None)
+        self.broadcast("notif", {"handle": handle, "hex": bytes(data).hex(),
+                                 "ascii": _ascii(bytes(data)), "ts": time.time()})
+
+    def _on_disconnect(self, _client):
+        self.subscribed.clear()
+        self.broadcast("status", {"connected": False,
+                                  "message": f"Déconnecté de {self.address}"})
+
+
+# --------------------------------------------------------------------- routes
+
+async def api_scan(request):
+    st = request.app["state"]
+    body = await request.json()
+    active = bool(body.get("active"))
+    timeout = float(body.get("timeout", 6))
+    try:
+        async with st.lock:
+            found = await bt.scan_bleak(timeout, st.adapter_kw, passive=not active)
+    except Exception as e:  # noqa: BLE001
+        return web.json_response({"ok": False, "error": str(e)})
+    found.sort(key=lambda d: d["rssi"] if d["rssi"] is not None else -999, reverse=True)
+    return web.json_response({"ok": True, "devices": [_dev_json(d) for d in found]})
+
+
+async def api_connect(request):
+    st = request.app["state"]
+    body = await request.json()
+    address = body.get("address")
+    if not address:
+        return web.json_response({"ok": False, "error": "adresse manquante"})
+    async with st.lock:
+        if st.client is not None and st.client.is_connected:
+            with suppress(Exception):
+                await st.client.disconnect()
+        st.subscribed.clear()
+        client = BleakClient(address, timeout=15, disconnected_callback=st._on_disconnect,
+                             **st.adapter_kw)
+        try:
+            await client.connect()
+        except Exception as e:  # noqa: BLE001
+            return web.json_response({"ok": False, "error": str(e)})
+        st.client = client
+        st.address = address.upper()
+        gatt = {"services": bt._gatt_structure(client)}
+    st.broadcast("status", {"connected": True, "address": st.address,
+                            "message": f"Connecté à {st.address}"})
+    return web.json_response({"ok": True, "address": st.address,
+                             "mtu": getattr(client, "mtu_size", None), "gatt": gatt})
+
+
+async def api_disconnect(request):
+    st = request.app["state"]
+    async with st.lock:
+        if st.client is not None:
+            with suppress(Exception):
+                await st.client.disconnect()
+        st.client = None
+        st.subscribed.clear()
+    return web.json_response({"ok": True})
+
+
+async def api_read(request):
+    st = request.app["state"]
+    body = await request.json()
+    handle = int(body["handle"])
+    if st.client is None or not st.client.is_connected:
+        return web.json_response({"ok": False, "error": "pas connecté"})
+    try:
+        async with st.lock:
+            kind, obj = bt.resolve(st.client, handle=handle)
+            if kind == "desc":
+                data = bytes(await st.client.read_gatt_descriptor(obj.handle))
+            else:
+                data = bytes(await st.client.read_gatt_char(obj))
+    except Exception as e:  # noqa: BLE001
+        return web.json_response({"ok": False, "error": str(e)})
+    return web.json_response({"ok": True, "handle": handle, "len": len(data),
+                             "hex": data.hex(), "ascii": _ascii(data)})
+
+
+async def api_write(request):
+    st = request.app["state"]
+    body = await request.json()
+    handle = int(body["handle"])
+    fmt = body.get("format", "hex")
+    raw = body.get("data", "")
+    response = bool(body.get("response", True))
+    try:
+        value = bytes.fromhex(raw.replace(" ", "")) if fmt == "hex" else raw.encode("utf-8")
+    except ValueError as e:
+        return web.json_response({"ok": False, "error": f"hex invalide : {e}"})
+    if st.client is None or not st.client.is_connected:
+        return web.json_response({"ok": False, "error": "pas connecté"})
+    try:
+        async with st.lock:
+            kind, obj = bt.resolve(st.client, handle=handle)
+            if kind == "desc":
+                await st.client.write_gatt_descriptor(obj.handle, value)
+            else:
+                await st.client.write_gatt_char(obj, value, response=response)
+    except Exception as e:  # noqa: BLE001
+        return web.json_response({"ok": False, "error": str(e)})
+    return web.json_response({"ok": True, "handle": handle, "wrote": len(value)})
+
+
+def _all_chars(client):
+    return [c for svc in client.services for c in svc.characteristics]
+
+
+async def api_subscribe(request):
+    """Abonne aux notifications. body.handles = liste, ou body.all = True pour
+    TOUTES les caractéristiques (force : on ignore les propriétés annoncées)."""
+    st = request.app["state"]
+    body = await request.json()
+    if st.client is None or not st.client.is_connected:
+        return web.json_response({"ok": False, "error": "pas connecté"})
+    if body.get("all"):
+        chars = _all_chars(st.client)
+    else:
+        chars = []
+        for h in body.get("handles", []):
+            try:
+                kind, obj = bt.resolve(st.client, handle=int(h))
+                chars.append(bt.notify_target(st.client, kind, obj))
+            except Exception:  # noqa: BLE001
+                continue
+    results = []
+    async with st.lock:
+        for char in chars:
+            h = char.handle
+            if h in st.subscribed:
+                results.append({"handle": h, "ok": True, "already": True})
+                continue
+            try:
+                await st.client.start_notify(char, st._on_notify)
+                st.subscribed[h] = char
+                results.append({"handle": h, "ok": True})
+            except Exception as e:  # noqa: BLE001
+                results.append({"handle": h, "ok": False, "error": str(e)[:80]})
+    ok = sum(1 for r in results if r["ok"])
+    return web.json_response({"ok": True, "subscribed": sorted(st.subscribed),
+                             "results": results, "count_ok": ok})
+
+
+async def api_unsubscribe(request):
+    st = request.app["state"]
+    body = await request.json()
+    if st.client is None or not st.client.is_connected:
+        return web.json_response({"ok": False, "error": "pas connecté"})
+    targets = list(st.subscribed) if body.get("all") else [int(h) for h in body.get("handles", [])]
+    async with st.lock:
+        for h in targets:
+            char = st.subscribed.get(h)
+            if char is None:
+                continue
+            with suppress(Exception):
+                await st.client.stop_notify(char)
+            st.subscribed.pop(h, None)
+    return web.json_response({"ok": True, "subscribed": sorted(st.subscribed)})
+
+
+async def api_status(request):
+    st = request.app["state"]
+    connected = st.client is not None and st.client.is_connected
+    return web.json_response({"ok": True, "connected": connected, "address": st.address,
+                             "subscribed": sorted(st.subscribed)})
+
+
+async def api_events(request):
+    """Flux SSE : pousse les notifications et changements d'état au navigateur."""
+    st = request.app["state"]
+    resp = web.StreamResponse(headers={
+        "Content-Type": "text/event-stream", "Cache-Control": "no-cache",
+        "Connection": "keep-alive", "X-Accel-Buffering": "no"})
+    await resp.prepare(request)
+    q: asyncio.Queue = asyncio.Queue()
+    st.sse.add(q)
+    try:
+        await resp.write(": connecté\n\n".encode("utf-8"))
+        while True:
+            try:
+                evt = await asyncio.wait_for(q.get(), timeout=15)
+                await resp.write(f"data: {json.dumps(evt)}\n\n".encode("utf-8"))
+            except asyncio.TimeoutError:
+                await resp.write(b": ping\n\n")  # garde la connexion vivante
+    except (asyncio.CancelledError, ConnectionResetError):
+        pass
+    finally:
+        st.sse.discard(q)
+    return resp
+
+
+async def index(request):
+    html = (HERE / "ble_web.html").read_text(encoding="utf-8")
+    return web.Response(text=html, content_type="text/html")
+
+
+def build_app(iface="0"):
+    app = web.Application()
+    app["state"] = State(iface)
+    app.add_routes([
+        web.get("/", index),
+        web.get("/api/events", api_events),
+        web.post("/api/status", api_status),
+        web.post("/api/scan", api_scan),
+        web.post("/api/connect", api_connect),
+        web.post("/api/disconnect", api_disconnect),
+        web.post("/api/read", api_read),
+        web.post("/api/write", api_write),
+        web.post("/api/subscribe", api_subscribe),
+        web.post("/api/unsubscribe", api_unsubscribe),
+    ])
+    return app
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Interface web locale pour ble_tools")
+    ap.add_argument("--host", default="127.0.0.1", help="Adresse d'écoute (défaut : 127.0.0.1)")
+    ap.add_argument("--port", type=int, default=8765, help="Port (défaut : 8765)")
+    ap.add_argument("--iface", default="0", help="Interface HCI (Linux ; défaut : 0)")
+    args = ap.parse_args()
+    if args.host not in ("127.0.0.1", "localhost", "::1"):
+        print(f"⚠️  Écoute sur {args.host} : accessible depuis le réseau. "
+              "Cet outil permet lecture/écriture BLE sans auth — à n'utiliser que local.")
+    print(f"▶ Interface BLE sur http://{args.host}:{args.port}  (Ctrl+C pour arrêter)")
+    web.run_app(build_app(args.iface), host=args.host, port=args.port, print=None)
+
+
+if __name__ == "__main__":
+    main()

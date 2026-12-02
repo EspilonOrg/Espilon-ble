@@ -16,10 +16,13 @@ dependencies = [
 [project.optional-dependencies]
 # Backend bas niveau Linux (compilation C requise : libglib2.0-dev).
 bluepy = ["bluepy"]
+# Interface web locale (ble_web.py) : se lance depuis le dossier du dépôt
+# (ble_web.html doit être à côté).
+web = ["aiohttp"]
 
 [project.scripts]
 ble-tools = "ble_tools:cli"
 
 [tool.setuptools]
 # Projet en modules plats (pas de package) : on liste les fichiers à installer.
-py-modules = ["ble_tools", "bluepy_backend"]
+py-modules = ["ble_tools", "bluepy_backend", "ble_web"]

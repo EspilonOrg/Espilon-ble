@@ -81,6 +81,19 @@ Vue d'ensemble détaillée (toutes les dimensions, priorités) :
       appearance aussi côté bluepy (AD type 0x19). Branches testées en unitaire.
       *Reste :* enrichir `APPEARANCE_CATEGORIES` (table partielle) si besoin.
 
+**Interface web** (nouveau, 2026-12-01) :
+- [x] **`ble_web.py` + `ble_web.html`** : serveur aiohttp local (127.0.0.1) qui
+      pilote le moteur bleak depuis le navigateur — scan, connexion, arbre GATT,
+      read/write (hex|ascii), **s'abonner à TOUT** (force, ignore les flags
+      annoncés), notifications **live via SSE**. Réutilise `scan_bleak`,
+      `_gatt_structure`, `resolve`, `classify_address`, etc. Dép. optionnelle
+      `aiohttp` (`pip install '.[web]'`). Validé sur matériel : scan 79 appareils,
+      connexion BLECTF, GATT 25 chars, read `Score:15/20` (hex+ascii), write
+      ascii+hex, abonnement à TOUT (6 ok / 19 refusés proprement), SSE live OK.
+      ⚠️ 127.0.0.1 seulement (lecture+écriture sans auth). **Reste** : packaging
+      pipx (le .html n'est pas embarqué, lancer depuis le dépôt) ; voir en vrai
+      les notifs défiler (déclencheur = résolution d'épreuve, laissé à l'user).
+
 **P2 (confort/profondeur) :**
 - [x] **Polish** (fait 2026-12-01) : `UserWarning` bleak « Using default MTU
       value » masqué via `warnings.filterwarnings` (près des imports). Vérifié :

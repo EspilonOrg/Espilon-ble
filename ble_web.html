@@ -1,0 +1,297 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ble_tools — interface</title>
+<style>
+:root{--bg:#0f1115;--fg:#e8e8ea;--muted:#9aa0a6;--border:#2a2d33;--card:#171a1f;
+--head:#1d2026;--accent:#60a5fa;--open:#fbbf24;--secure:#4ade80;--danger:#f87171;
+--sub:#a78bfa;--chip:#222730}
+@media(prefers-color-scheme:light){:root{--bg:#fff;--fg:#1a1a1a;--muted:#666;
+--border:#e4e4e7;--card:#f7f7f8;--head:#f0f0f2;--accent:#2563eb;--open:#b45309;
+--secure:#15803d;--danger:#dc2626;--sub:#7c3aed;--chip:#eceef2}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);
+font:14px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+header{position:sticky;top:0;z-index:5;background:var(--head);
+border-bottom:1px solid var(--border);padding:10px 16px;display:flex;
+align-items:center;gap:12px;flex-wrap:wrap}
+header h1{font-size:1.05rem;margin:0}
+.grow{flex:1}
+.status{font-size:.85rem;color:var(--muted)}
+.status.on{color:var(--secure)}
+main{max-width:1050px;margin:0 auto;padding:16px;display:grid;gap:16px}
+h2{font-size:1rem;margin:0 0 .5rem;padding-bottom:.3rem;border-bottom:1px solid var(--border)}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.85em;
+background:var(--chip);padding:.08em .4em;border-radius:4px}
+button{font:inherit;cursor:pointer;background:var(--accent);color:#fff;border:0;
+border-radius:7px;padding:.4rem .8rem}
+button.sec{background:var(--chip);color:var(--fg);border:1px solid var(--border)}
+button.sm{padding:.2rem .5rem;font-size:.82rem}
+button:disabled{opacity:.5;cursor:not-allowed}
+button.danger{background:var(--danger)}
+input,select{font:inherit;background:var(--bg);color:var(--fg);
+border:1px solid var(--border);border-radius:6px;padding:.3rem .5rem}
+label{font-size:.85rem;color:var(--muted);display:inline-flex;align-items:center;gap:.3rem}
+.panel{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:14px}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.hidden{display:none}
+/* appareils */
+.dev{display:flex;gap:10px;align-items:center;padding:.5rem .6rem;border:1px solid var(--border);
+border-radius:9px;margin-top:8px;cursor:pointer;background:var(--bg)}
+.dev:hover{border-color:var(--accent)}
+.dev .nm{font-weight:600}.dev .meta{color:var(--muted);font-size:.82rem}
+.dev .rssi{margin-left:auto;font-variant-numeric:tabular-nums;color:var(--muted)}
+/* gatt */
+.svc{margin-top:14px}
+.svc h3{font-size:.92rem;margin:0 0 .3rem;color:var(--sub)}
+.char{border:1px solid var(--border);border-radius:9px;padding:.55rem .7rem;margin:7px 0;background:var(--bg)}
+.char.sub{border-color:var(--sub);box-shadow:inset 3px 0 0 var(--sub)}
+.char .t{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.char .nm{font-weight:600}
+.props span{display:inline-block;font-size:.72rem;background:var(--chip);border-radius:4px;
+padding:.02em .3em;margin-left:.2em}
+.val{margin:.35rem 0;font-family:ui-monospace,monospace;font-size:.83rem;word-break:break-all;
+background:var(--chip);border-radius:6px;padding:.3rem .5rem;min-height:1.6em}
+.val.flash{animation:fl 1s}
+@keyframes fl{from{background:var(--accent);color:#fff}to{}}
+.val .asc{color:var(--muted)}
+.acts{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:.3rem}
+.acts input[type=text]{flex:1;min-width:120px}
+.desc{font-size:.78rem;color:var(--muted);margin-top:.25rem}
+/* log */
+#log{max-height:40vh;overflow:auto;font-family:ui-monospace,monospace;font-size:.82rem}
+#log .e{padding:.25rem .4rem;border-bottom:1px solid var(--border);display:flex;gap:10px}
+#log .e .h{color:var(--sub);font-weight:600}
+#log .e .ts{color:var(--muted);margin-left:auto;font-size:.75rem}
+.empty{color:var(--muted);font-style:italic;padding:.4rem 0}
+.err{color:var(--danger);font-size:.83rem}
+.warn{font-size:.78rem;color:var(--open)}
+</style>
+</head>
+<body>
+<header>
+  <h1>🛰️ ble_tools</h1>
+  <span id="status" class="status">déconnecté</span>
+  <span id="mtu" class="status"></span>
+  <span class="grow"></span>
+  <span id="sse" class="status">live…</span>
+</header>
+
+<main>
+  <!-- SCAN -->
+  <section class="panel">
+    <h2>Scan</h2>
+    <div class="row">
+      <button id="scanBtn" onclick="scan()">Scanner</button>
+      <label><input type="checkbox" id="active"> actif (SCAN_REQ)</label>
+      <label>durée <input type="number" id="timeout" value="6" min="2" max="30" style="width:4rem"> s</label>
+      <span id="scanMsg" class="status"></span>
+    </div>
+    <div id="devices"></div>
+  </section>
+
+  <!-- APPAREIL -->
+  <section class="panel hidden" id="devicePanel">
+    <h2>Appareil connecté</h2>
+    <div class="row">
+      <code id="addr"></code>
+      <button class="sec sm" onclick="disconnect()">Déconnecter</button>
+      <span class="grow"></span>
+      <button class="sm" onclick="subscribe({all:true})" title="Force : ignore les propriétés annoncées">📡 S'abonner à TOUT</button>
+      <button class="sec sm" onclick="unsubscribe({all:true})">Tout désabonner</button>
+    </div>
+    <p class="warn">« TOUT » tente de s'abonner à chaque caractéristique, même si elle n'annonce pas notify/indicate (les flags peuvent mentir). Celles qui refusent sont ignorées.</p>
+    <div id="gatt"></div>
+  </section>
+
+  <!-- NOTIFICATIONS -->
+  <section class="panel">
+    <h2>Notifications (live) · <span id="logCount">0</span></h2>
+    <div class="row" style="margin-bottom:6px">
+      <button class="sec sm" onclick="clearLog()">Vider</button>
+      <label><input type="checkbox" id="autoscroll" checked> défilement auto</label>
+    </div>
+    <div id="log"><div class="empty">En attente de notifications…</div></div>
+  </section>
+</main>
+
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s).replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+let connected = false, subscribed = new Set(), charByHandle = {};
+
+async function api(path, body){
+  const r = await fetch(path, {method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify(body||{})});
+  return r.json();
+}
+
+async function scan(){
+  const btn = $('#scanBtn'); btn.disabled = true; $('#scanMsg').textContent = 'scan en cours…';
+  $('#devices').innerHTML = '';
+  const res = await api('/api/scan', {active:$('#active').checked, timeout:+$('#timeout').value});
+  btn.disabled = false;
+  if(!res.ok){ $('#scanMsg').innerHTML = '<span class="err">'+esc(res.error)+'</span>'; return; }
+  $('#scanMsg').textContent = res.devices.length + ' appareil(s)';
+  $('#devices').innerHTML = res.devices.map(d => `
+    <div class="dev" onclick='connect(${JSON.stringify(d.address)})'>
+      <div>
+        <div class="nm">${esc(d.name||'<inconnu>')}</div>
+        <div class="meta"><code>${esc(d.address)}</code> · ${esc(d.addr_type_raw||'?')}${d.appearance?' · '+esc(d.appearance):''}</div>
+      </div>
+      <div class="rssi">${d.rssi!=null?d.rssi+' dBm':''}</div>
+    </div>`).join('');
+}
+
+async function connect(address){
+  $('#scanMsg').textContent = 'connexion à '+address+'…';
+  const res = await api('/api/connect', {address});
+  if(!res.ok){ $('#scanMsg').innerHTML = '<span class="err">'+esc(res.error)+'</span>'; return; }
+  $('#scanMsg').textContent = '';
+  renderGatt(res);
+}
+
+async function disconnect(){ await api('/api/disconnect', {}); hideDevice(); }
+
+function hideDevice(){
+  connected = false; subscribed = new Set(); charByHandle = {};
+  $('#devicePanel').classList.add('hidden'); $('#gatt').innerHTML = '';
+  setStatus(false);
+}
+
+function renderGatt(res){
+  connected = true; subscribed = new Set(res.subscribed||[]); charByHandle = {};
+  $('#addr').textContent = res.address;
+  setStatus(true, res.address, res.mtu);
+  $('#devicePanel').classList.remove('hidden');
+  let html = '';
+  for(const svc of res.gatt.services){
+    html += `<div class="svc"><h3>${esc(svc.name)} <code>${esc(svc.uuid)}</code></h3>`;
+    for(const ch of svc.characteristics){
+      const h = ch.handle;
+      charByHandle[h] = ch; charByHandle[ch.value_handle] = ch;
+      const props = (ch.properties||[]).map(p=>`<span>${esc(p)}</span>`).join('');
+      const descs = (ch.descriptors||[]).map(d=>`${esc(d.name)} <code>0x${d.handle.toString(16).padStart(4,'0')}</code>`).join(' · ');
+      html += `
+      <div class="char" id="char-${h}">
+        <div class="t"><code>0x${h.toString(16).padStart(4,'0')}</code>
+          <span class="nm">${esc(ch.name)}</span>
+          <span class="props">${props}</span>
+          <span class="grow"></span>
+          <button class="sm ${subscribed.has(h)?'':'sec'}" id="sub-${h}" onclick="toggleSub(${h})">📡</button>
+        </div>
+        <div class="val" id="val-${h}"></div>
+        <div class="acts">
+          <button class="sec sm" onclick="readChar(${h})">Lire</button>
+          <input type="text" id="in-${h}" placeholder="valeur à écrire">
+          <select id="fmt-${h}"><option value="hex">hex</option><option value="ascii">ascii</option></select>
+          <label><input type="checkbox" id="resp-${h}" checked> avec réponse</label>
+          <button class="sm" onclick="writeChar(${h})">Écrire</button>
+        </div>
+        ${descs?`<div class="desc">Descripteurs : ${descs}</div>`:''}
+      </div>`;
+    }
+    html += '</div>';
+  }
+  $('#gatt').innerHTML = html;
+}
+
+function showVal(h, hex, ascii, flash){
+  const el = $('#val-'+h); if(!el) return;
+  el.innerHTML = hex ? `${esc(hex)} <span class="asc">| ${esc(ascii)}</span>` : '<span class="asc">(vide)</span>';
+  if(flash){ el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash'); }
+}
+
+async function readChar(h){
+  const res = await api('/api/read', {handle:h});
+  if(!res.ok){ $('#val-'+h).innerHTML = '<span class="err">'+esc(res.error)+'</span>'; return; }
+  showVal(h, res.hex, res.ascii, false);
+}
+
+async function writeChar(h){
+  const res = await api('/api/write', {handle:h, data:$('#in-'+h).value,
+    format:$('#fmt-'+h).value, response:$('#resp-'+h).checked});
+  const el = $('#val-'+h);
+  if(!res.ok){ el.innerHTML = '<span class="err">'+esc(res.error)+'</span>'; return; }
+  el.innerHTML = `<span class="asc">✓ écrit ${res.wrote} o — relire pour voir</span>`;
+}
+
+async function toggleSub(h){
+  if(subscribed.has(h)) await unsubscribe({handles:[h]});
+  else await subscribe({handles:[h]});
+}
+async function subscribe(body){
+  const res = await api('/api/subscribe', body);
+  if(res.ok) updateSubs(res.subscribed, res.results);
+}
+async function unsubscribe(body){
+  const res = await api('/api/unsubscribe', body);
+  if(res.ok) updateSubs(res.subscribed);
+}
+function updateSubs(list, results){
+  subscribed = new Set(list||[]);
+  for(const h in charByHandle){
+    const b = $('#sub-'+h), c = $('#char-'+h);
+    if(!b) continue;
+    const on = subscribed.has(+h);
+    b.classList.toggle('sec', !on); c && c.classList.toggle('sub', on);
+  }
+  if(results){
+    const ko = results.filter(r=>!r.ok).length, ok = results.filter(r=>r.ok).length;
+    $('#scanMsg').textContent = `abonné à ${ok}, refusé ${ko}`;
+  }
+}
+
+function setStatus(on, addr, mtu){
+  const s = $('#status');
+  s.textContent = on ? ('connecté · '+addr) : 'déconnecté';
+  s.classList.toggle('on', !!on);
+  $('#mtu').textContent = on && mtu ? ('MTU '+mtu) : '';
+}
+
+/* notifications log */
+let logN = 0;
+function addLog(ev){
+  if(logN===0) $('#log').innerHTML = '';
+  logN++; $('#logCount').textContent = logN;
+  const hx = '0x'+(ev.handle??0).toString(16).padStart(4,'0');
+  const t = new Date(ev.ts*1000).toLocaleTimeString();
+  const div = document.createElement('div');
+  div.className = 'e';
+  div.innerHTML = `<span class="h">${hx}</span><span>${esc(ev.hex)} | <span class="asc">${esc(ev.ascii)}</span></span><span class="ts">${t}</span>`;
+  $('#log').prepend(div);
+  if($('#autoscroll').checked) $('#log').scrollTop = 0;
+  const ch = charByHandle[ev.handle];
+  if(ch) showVal(ch.handle, ev.hex, ev.ascii, true);
+}
+function clearLog(){ logN=0; $('#logCount').textContent='0'; $('#log').innerHTML='<div class="empty">En attente de notifications…</div>'; }
+
+/* SSE */
+function startSSE(){
+  const es = new EventSource('/api/events');
+  es.onopen = () => $('#sse').textContent = 'live ●';
+  es.onerror = () => $('#sse').textContent = 'live ✕ (reconnexion…)';
+  es.onmessage = e => {
+    const ev = JSON.parse(e.data);
+    if(ev.kind === 'notif') addLog(ev);
+    else if(ev.kind === 'status'){
+      if(ev.connected === false && connected) hideDevice();
+    }
+  };
+}
+
+/* init : reprend l'état si déjà connecté (ex. rechargement) */
+(async () => {
+  startSSE();
+  const st = await (await fetch('/api/status',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})).json();
+  if(st.connected){
+    // recharge le GATT via une reconnexion logique : on redemande la structure
+    const res = await api('/api/connect', {address: st.address});
+    if(res.ok) renderGatt(res);
+  }
+})();
+</script>
+</body>
+</html>

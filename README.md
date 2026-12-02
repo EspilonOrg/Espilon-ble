@@ -35,6 +35,7 @@ couverture d'un audit BLE complet + roadmap) et
   - [shell : session interactive](#shell--session-interactive)
   - [report : rapport consolidé](#report--rapport-consolidé)
   - [doctor : diagnostiquer l'environnement](#doctor--diagnostiquer-lenvironnement)
+- [Interface web (ble_web.py)](#interface-web-ble_webpy)
 - [Handles : bleak vs gatttool](#handles--bleak-vs-gatttool)
 - [Désigner une cible](#désigner-une-cible)
 - [Format des valeurs](#format-des-valeurs)
@@ -826,6 +827,39 @@ Chaque ligne est marquée `✓` (ok), `!` (point à surveiller) ou `✗`
 (prérequis bloquant). Le code de sortie est `0` si l'environnement est prêt,
 `1` s'il manque un prérequis bloquant — pratique en script ou avant une
 démo. C'est le premier réflexe quand un scan ne trouve rien.
+
+---
+
+## Interface web (ble_web.py)
+
+Une petite **interface web locale** pilote le même moteur depuis le navigateur :
+scanner, se connecter, explorer le GATT, lire/écrire (**hex ou ascii**) et voir
+les **notifications en temps réel**. Pratique pour fouiller un appareil
+interactivement sans retaper des commandes.
+
+```
+pip install aiohttp          # dépendance (ou : pip install '.[web]')
+python3 ble_web.py           # http://127.0.0.1:8765
+python3 ble_web.py --port 9000 --iface 0
+```
+
+Lancer **depuis le dossier du dépôt** (`ble_web.html` doit être à côté).
+
+- **Scan** → liste des appareils (nom, adresse, type, RSSI), triés par signal.
+  Coche *actif* si le scan passif n'est pas dispo (cf. mode expérimental BlueZ).
+- **Clic sur un appareil** → connexion + arbre GATT (services, caractéristiques,
+  propriétés, descripteurs).
+- Par caractéristique : **Lire** (affiche hex + ascii), **Écrire** (champ +
+  bascule hex/ascii + *avec réponse*), et un bouton **📡** pour s'abonner.
+- **📡 S'abonner à TOUT** : tente `start_notify` sur **chaque** caractéristique,
+  **même celles qui n'annoncent pas** notify/indicate — réflexe pentest, les
+  flags peuvent mentir. Celles qui refusent sont signalées, les autres crachent
+  leurs notifications. Le flux **live** (SSE) affiche chaque notification taguée
+  de son handle, et met à jour la valeur dans l'arbre.
+
+> ⚠️ Le serveur n'écoute que sur **127.0.0.1** et permet lecture **et écriture**
+> BLE **sans authentification** : ne jamais l'exposer au réseau. C'est un outil
+> local de pentest.
 
 ---
 
