@@ -63,6 +63,7 @@ tbody tr.flash{animation:fl 1s}
 .val{font-family:ui-monospace,monospace;font-size:.8rem;word-break:break-all;max-width:360px}
 .val .asc{color:var(--muted)}.val .ct{color:var(--muted);font-size:.72rem;white-space:nowrap}
 .hexpfx{color:var(--sub);font-weight:700}.hexv{color:var(--open)}
+.flasherr{animation:flr .9s}@keyframes flr{from{background:var(--danger);color:#fff}to{}}
 .wcell{display:flex;gap:4px;align-items:center}.wcell input{width:120px}
 .iconbtn{background:var(--chip);color:var(--fg);padding:.15rem .4rem}
 
@@ -267,7 +268,21 @@ function startAuto(){stopAuto();readAll();autoTimer=setInterval(readAll,5000);}
 function stopAuto(){if(autoTimer){clearInterval(autoTimer);autoTimer=null;}if($('#auto'))$('#auto').checked=false;}
 
 /* ---- SUBSCRIBE ---- */
-async function toggleSub(h){const r=subscribed.has(h)?await api('/api/unsubscribe',{handles:[h]}):await api('/api/subscribe',{handles:[h]});updSubs(r);}
+function subErrMsg(e){if(!e)return 'abonnement refusé';
+  if(/NotSupported|not supported/i.test(e))return 'pas de notifications sur cette caractéristique';
+  if(/NotPermitted|not permitted/i.test(e))return 'abonnement non permis';
+  return e;}
+async function toggleSub(h){
+  const ct=$('#ct-'+h), b=$('#s-'+h);
+  if(subscribed.has(h)){updSubs(await api('/api/unsubscribe',{handles:[h]}));
+    if(ct)ct.innerHTML='<span class="muted">désabonné</span>';return;}
+  const r=await api('/api/subscribe',{handles:[h]});updSubs(r);
+  const res=(r.results||[]).find(x=>x.handle===h);
+  if(res&&res.ok){if(ct)ct.innerHTML='<span class="muted">📡 abonné</span>';if(b)b.title='abonné (clic = stop)';}
+  else{const m=subErrMsg(res&&res.error);
+    if(ct)ct.innerHTML='<span class="err">✗ '+esc(m)+'</span>';
+    if(b){b.title=m;b.classList.remove('flasherr');void b.offsetWidth;b.classList.add('flasherr');}}
+}
 async function subscribeAll(){const r=await api('/api/subscribe',{all:true});updSubs(r);
   if(r.results){const ok=r.results.filter(x=>x.ok).length;$('#dMtu').textContent=$('#dMtu').textContent.replace(/ · .*/,'')+' · '+ok+' abonnées';}}
 async function unsubAll(){updSubs(await api('/api/unsubscribe',{all:true}));}
