@@ -122,13 +122,49 @@ bleak n'est alors pas obligatoire : sans lui, seul `--backend bluepy` marche.
 | `audit` | Tester l'accès réel à chaque caractéristique et classer la réponse ATT (clair vs protégé) | Oui |
 | `pair` / `unpair` | Appairer (SMP) pour chiffrer le lien, ou supprimer l'appairage ; à encadrer de deux `audit` pour comparer | Oui |
 | `shell` | Session interactive : `info`, `read`, `write`, `listen`, `brute`, `audit`, `pair`, `unpair` sur une seule connexion | Oui (une seule) |
-| `report` | Rapport consolidé d'un appareil (advertising + GATT + audit) en Markdown ou JSON, lecture seule | Oui |
+| `report` | Rapport consolidé d'un appareil (advertising + GATT + audit) en Markdown, JSON ou HTML ; lecture seule (sauf `--pair`) | Oui |
 | `doctor` | Diagnostiquer l'environnement (Python, backends, BlueZ, service, adaptateur) | Non (ne se connecte à rien) |
 
 En ligne de commande, chaque commande qui se connecte ouvre **sa propre
 connexion**, fait son travail puis se déconnecte. Compter environ 1 à 3
 secondes par appel. Le mode [`shell`](#shell--session-interactive) garde au
 contraire la connexion ouverte entre les commandes.
+
+### Quelle commande quand ?
+
+Les commandes se rangent en **trois familles** :
+
+- **Briques** — une opération BLE précise : `recon` (annonces), `info`
+  (structure GATT), `read` / `write` / `listen` / `brute` (sur une
+  caractéristique). C'est ce qu'on utilise pour explorer et agir pas à pas.
+- **Vue pentest** — [`audit`](#audit--escalade-par-niveaux) : l'**échelle
+  d'engagement** `passif → actif → gatt → appairage → écriture`, du moins au
+  plus intrusif. À utiliser en interactif pour voir *ce qu'on peut faire* et *à
+  quel point on est intrusif*, en montant les niveaux un à un.
+- **Snapshot** — [`report`](#report--rapport-consolidé) : un **document
+  consolidé** (advertising + structure + audit d'accès) en Markdown / JSON /
+  HTML, pour archiver, partager ou comparer (`--diff`).
+
+**`audit` et `report` font-ils double emploi ?** Non. Ils partagent le **même
+moteur** d'audit d'accès (chaque caractéristique est lue une fois, puis classée
+*clair* / *protégée*), mais avec deux intentions : `report` ≈ `recon` + `info` +
+`audit gatt` empaquetés en un **livrable** lecture seule ; `audit` est la vue
+**interactive et progressive**. Rien n'est refait en double dans une exécution,
+et une seule connexion sert par commande.
+
+Décider vite :
+
+| Je veux… | Commande |
+|---|---|
+| voir qui est à portée | `recon` |
+| voir les services / caractéristiques d'un appareil | `info` |
+| lire ou écrire une valeur précise | `read` / `write` |
+| suivre des notifications (une ou plusieurs) | `listen` |
+| trouver une valeur par force brute, ou sonder des longueurs | `brute` (`--lengths`) |
+| savoir ce qui est accessible sans puis avec appairage | `audit gatt` puis `audit appairage` |
+| un rapport à garder / partager / comparer | `report` (`--format html`, `--diff`) |
+| enchaîner plusieurs commandes sans reconnecter | `shell` |
+| vérifier que l'environnement est prêt | `doctor` |
 
 Aide intégrée :
 
