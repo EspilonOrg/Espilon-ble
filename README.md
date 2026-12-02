@@ -863,6 +863,11 @@ Lancer **depuis le dossier du dépôt** (`ble_web.html` doit être à côté).
   apparaissent que les **changements** de valeur et les **notifications**, chacun
   horodaté et tagué de son handle. La ligne du tableau **flashe** quand sa valeur
   change.
+- **Clic droit = ✏️ signaler un changement** : un clic droit sur n'importe quel
+  élément (bouton, champ, ligne, texte…) ouvre un menu « Décrire un changement
+  ici ». On tape ce qu'on veut, et l'outil copie dans le presse-papier l'identité
+  exacte du bloc (id, sélecteur, texte) + la demande — prêt à coller pour
+  faire modifier l'interface.
 
 > ⚠️ Le serveur n'écoute que sur **127.0.0.1** et permet lecture **et écriture**
 > BLE **sans authentification** : ne jamais l'exposer au réseau. C'est un outil
