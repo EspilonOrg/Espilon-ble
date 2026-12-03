@@ -121,14 +121,17 @@ Vue d'ensemble détaillée (toutes les dimensions, priorités) :
       Helper `add_listen_targets`, `listen()` multi. Validé CLI + shell.
 
 **Énumération (nouveau, 2026-12-03) :**
-- [x] **`sweep`** : balayage ATT brut par handle (bluepy) qui révèle les attributs
-      **cachés** (hors découverte GATT), classés par code d'erreur ATT (lisible /
-      protégé 0x02·0x05·0x0f / vide 0x0a·0x01), handles cachés marqués ⚠️ CACHÉ.
-      Helpers `sweep`, `_sweep_classify`, `_known_handles`. Web : `/api/sweep` +
-      bouton 🔍 Sweep (modal). ⚠️ bluepy + sudo. **Non validé end-to-end** (pas de
-      sudo en session) : logique de classification + parseur + refus bleak + modal
-      web testés ; le balayage réel reste à faire avec `sudo --backend bluepy` sur
-      une cible présente.
+- [x] **`audit sweep`** : niveau d'audit = balayage ATT brut par handle (bluepy)
+      qui révèle les attributs **cachés** (hors découverte GATT), classés par code
+      d'erreur ATT (lisible / protégé 0x02·0x05·0x0f / vide 0x0a·0x01), cachés
+      marqués ⚠️ CACHÉ. **Intégré à `audit`** (plus de commande standalone) et
+      **force bluepy automatiquement**. Helpers `_sweep_run`, `_sweep_print`,
+      `_sweep_classify`, `_known_handles`. Web : `/api/sweep` + bouton 🔍 Sweep.
+      **VALIDÉ END-TO-END** (2026-12-03) sur BLECTF : `audit sweep -r 0x0001-0x0060`
+      → 63 lisibles, 1 protégé, **3 CACHÉS**, 32 vides. bluepy marche **sans sudo**
+      ici (setcap sur bluepy-helper). Fix au passage : `bluepy_backend._discover`
+      tolère `getDescriptors` levant 0x0a (plage vide) au lieu de casser la
+      découverte. ⚠️ si setcap absent → relancer en sudo.
 
 **P3 / ultérieur :**
 - [ ] Accès bas niveau (HCI brut / mgmt, PHY, paramètres de connexion) — cf.

@@ -221,10 +221,17 @@ class BluepyClient:
             for i, c in enumerate(chars):
                 char = Characteristic(c.handle, c.valHandle, str(c.uuid).lower(),
                                       c.properties, svc.uuid)
-                # descripteurs : entre la valeur et la caractéristique suivante
+                # descripteurs : entre la valeur et la caractéristique suivante.
+                # getDescriptors lève « No attribute found » (0x0a) si la plage est
+                # vide : on le traite comme « aucun descripteur » plutôt que de
+                # casser toute la découverte.
                 end = chars[i + 1].handle - 1 if i + 1 < len(chars) else s.hndEnd
                 if end > c.valHandle:
-                    for d in self._p.getDescriptors(c.valHandle + 1, end):
+                    try:
+                        descs = self._p.getDescriptors(c.valHandle + 1, end)
+                    except btle.BTLEException:
+                        descs = []
+                    for d in descs:
                         uuid = str(d.uuid).lower()
                         if uuid not in DECLARATION_UUIDS:
                             char.descriptors.append(Descriptor(d.handle, uuid, char.handle))
