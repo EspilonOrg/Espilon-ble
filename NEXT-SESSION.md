@@ -128,10 +128,17 @@ Vue d'ensemble détaillée (toutes les dimensions, priorités) :
       **force bluepy automatiquement**. Helpers `_sweep_run`, `_sweep_print`,
       `_sweep_classify`, `_known_handles`. Web : `/api/sweep` + bouton 🔍 Sweep.
       **VALIDÉ END-TO-END** (2026-12-03) sur BLECTF : `audit sweep -r 0x0001-0x0060`
-      → 63 lisibles, 1 protégé, **3 CACHÉS**, 32 vides. bluepy marche **sans sudo**
-      ici (setcap sur bluepy-helper). Fix au passage : `bluepy_backend._discover`
-      tolère `getDescriptors` levant 0x0a (plage vide) au lieu de casser la
-      découverte. ⚠️ si setcap absent → relancer en sudo.
+      → 63 lisibles, 1 protégé, **0 CACHÉ**, 32 vides (table 100 % standard).
+      bluepy marche **sans sudo** ici (setcap sur bluepy-helper). Fix au passage :
+      `bluepy_backend._discover` tolère `getDescriptors` levant 0x0a (plage vide).
+      ⚠️ si setcap absent → relancer en sudo.
+      ⚠️ **Correction 2026-12-03 (faux positifs)** : la 1re passe annonçait « 3
+      CACHÉS » À TORT — c'étaient les **déclarations de service** (0x0001/0x1801,
+      0x0014/0x1800, 0x0028/0x00ff), parfaitement découvertes. `_known_handles`
+      oubliait les handles de service. Corrigé : recense `svc.handle` + utilise le
+      **vrai** `value_handle` bluepy (fini les « valeur supposée »). Re-sweep = 0
+      caché. Leçon : toujours recouper un « caché » avec une lecture brute avant
+      de conclure.
 - [x] **`read --brut` + désambiguïsation de handle** (fait 2026-12-03) : `read`
       résout désormais déclaration↔valeur par la règle GATT (`valeur = décl+1`,
       Core Vol 3 Part G §3.3) au lieu de refuser « ambigu » — `resolve()` renvoie

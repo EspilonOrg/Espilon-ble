@@ -2228,9 +2228,16 @@ def _known_handles(client):
     exact."""
     known, guesses = {}, {}
     for svc in client.services:
+        shandle = getattr(svc, "handle", None)
+        if shandle is not None:  # déclaration de service (type 0x2800) : bien découverte
+            known[shandle] = f"service {uuid_label(svc.uuid)}"
         for ch in svc.characteristics:
             known[ch.handle] = f"caract. {uuid_label(ch.uuid)}"
-            guesses.setdefault(ch.handle + 1, f"valeur supposée {uuid_label(ch.uuid)}")
+            vh = getattr(ch, "value_handle", None)  # bluepy fournit le vrai handle de valeur
+            if vh is not None:
+                known[vh] = f"valeur {uuid_label(ch.uuid)}"
+            else:  # bleak n'expose que la déclaration : on suppose décl+1 (règle GATT)
+                guesses.setdefault(ch.handle + 1, f"valeur supposée {uuid_label(ch.uuid)}")
             for d in ch.descriptors:
                 known[d.handle] = uuid_label(d.uuid)
     for h, label in guesses.items():
@@ -2290,7 +2297,9 @@ def _sweep_print(records, vides, rng):
     oth, caches = len(records) - lis - pro, sum(1 for r in records if r["hidden"])
     print(f"\n{len(records)} attribut(s) existant(s) : {lis} lisible(s), {pro} protégé(s)"
           + (f", {oth} autre(s)" if oth else "")
-          + f" — dont ⚠️ {caches} CACHÉ(S) (hors découverte GATT). {vides} handle(s) vide(s).")
+          + (f" — dont ⚠️ {caches} CACHÉ(S) (hors découverte GATT)"
+             if caches else " — tous vus par la découverte GATT, aucun caché")
+          + f". {vides} handle(s) vide(s).")
 
 
 async def report(client, args, adv):
