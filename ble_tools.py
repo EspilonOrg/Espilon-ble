@@ -162,6 +162,45 @@ def parse_handle(value: str) -> int:
     return int(value, 16)
 
 
+# Bits de l'octet « propriétés » d'une déclaration de caractéristique (0x2803).
+_PROP_BITS = [
+    (0x01, "B", "broadcast"), (0x02, "R", "read"),
+    (0x04, "w", "write-sans-réponse"), (0x08, "W", "write"),
+    (0x10, "N", "notify"), (0x20, "I", "indicate"),
+    (0x40, "S", "signed-writes"), (0x80, "X", "extended-props"),
+]
+
+
+def _props_from_byte(props: int):
+    """Octet de propriétés -> liste de lettres (R/W/N/...), ordre des bits."""
+    return [letter for bit, letter, _ in _PROP_BITS if props & bit]
+
+
+def _decode_char_declaration(data: bytes):
+    """Décode un attribut déclaration de caractéristique (UUID 0x2803) si `data`
+    en a la forme : 1 octet propriétés + 2 octets handle de valeur (little-endian)
+    + UUID (2, 4 ou 16 octets, little-endian sur le fil).
+
+    Renvoie (props_byte, value_handle, uuid_str, [lettres]) ou None si la taille
+    ne colle pas. NB : seule la forme est vérifiée — à recouper avec le handle
+    (une vraie déclaration pointe vers handle+1) avant de conclure."""
+    data = bytes(data)
+    if len(data) not in (5, 7, 19):
+        return None
+    props = data[0]
+    vhandle = int.from_bytes(data[1:3], "little")
+    ub = data[3:]
+    if len(ub) == 2:
+        uuid = f"0x{int.from_bytes(ub, 'little'):04x}"
+    elif len(ub) == 4:
+        uuid = f"0x{int.from_bytes(ub, 'little'):08x}"
+    else:  # 128 bits : octets en little-endian sur le fil -> on inverse
+        b = ub[::-1]
+        uuid = (f"{b[0:4].hex()}-{b[4:6].hex()}-{b[6:8].hex()}-"
+                f"{b[8:10].hex()}-{b[10:16].hex()}")
+    return props, vhandle, uuid, _props_from_byte(props)
+
+
 def decode_ble_flags(flag_value):
     """Décode le champ Flags (AD type 0x01) d'une publicité BLE."""
     if isinstance(flag_value, str):
@@ -550,23 +589,27 @@ def resolve(client, handle=None, uuid=None):
     desc = services.get_descriptor(handle)
     if desc is not None:
         return "desc", desc
-    # Le numéro de bleak n'est pas portable : le handle donné peut être celui de
-    # la déclaration ou celui de la valeur, avec un écart de 1 dans un sens comme
-    # dans l'autre selon l'outil (gatttool, bleak, backend). On cherche donc à ±1
-    # et on se fie à ce que l'appareil a réellement énuméré, sans supposer le sens.
-    neighbours = [h for h in (handle - 1, handle + 1)
-                  if (c := services.get_characteristic(h)) is not None]
-    if len(neighbours) == 1:
-        found = neighbours[0]
-        print(f"[INFO] 0x{handle:04x} n'est pas numéroté tel quel ; il correspond à la "
-              f"caractéristique énumérée à 0x{found:04x} (écart de 1, decl/valeur selon l'outil).")
-        return "char", services.get_characteristic(found)
-    if len(neighbours) == 2:
-        raise BleakError(
-            f"0x{handle:04x} est ambigu : deux caractéristiques sont adjacentes "
-            f"(0x{handle - 1:04x} et 0x{handle + 1:04x}). Donnez le handle exact "
-            f"renvoyé par « scan » ou « enum », ou utilisez --uuid.")
-    raise BleakError(f"Aucune caractéristique ni descripteur au handle 0x{handle:04x}")
+    # Le numéro de bleak n'est pas portable : selon le stack, une caractéristique
+    # est numérotée à sa DÉCLARATION (Linux/BlueZ) ou à sa VALEUR. Mais la spec
+    # (Core Vol 3 Part G §3.3) impose que la valeur suive IMMÉDIATEMENT la
+    # déclaration : handle_valeur = handle_déclaration + 1, toujours. On lève donc
+    # l'ambiguïté avec cette règle au lieu de refuser.
+    below = services.get_characteristic(handle - 1)  # H = valeur de (H-1) ?
+    if below is not None:
+        # H suit une déclaration -> H est forcément son attribut de VALEUR.
+        print(f"[INFO] 0x{handle:04x} = handle de VALEUR de la caractéristique "
+              f"{uuid_label(below.uuid)} (déclarée à 0x{below.handle:04x}). "
+              f"Lecture de sa valeur.")
+        return "char", below
+    above = services.get_characteristic(handle + 1)  # H = déclaration, valeur à H+1 ?
+    if above is not None:
+        print(f"[INFO] 0x{handle:04x} = DÉCLARATION de {uuid_label(above.uuid)} "
+              f"(valeur à 0x{above.handle + 1:04x}). Lecture de la valeur.")
+        return "char", above
+    raise BleakError(
+        f"Aucune caractéristique ni descripteur au handle 0x{handle:04x}. "
+        f"Si c'est un handle CACHÉ (vu par « audit sweep »), lis-le en brut : "
+        f"« read --brut 0x{handle:04x} » (lecture ATT directe, bluepy).")
 
 
 def notify_target(client, kind, obj):
@@ -782,7 +825,46 @@ async def show_info(client, show_all=False, show_desc=False, compact=False):
         print("Valeurs tronquées à la largeur du terminal : --all pour tout afficher.")
 
 
-async def read_char(client, handle, uuid, count=1):
+async def _raw_read_handle(client, h):
+    """Lecture ATT brute d'un handle par son numéro (bluepy : readCharacteristic).
+    Contourne la découverte GATT -> lit n'importe quel handle, même caché.
+    Renvoie (data|None, err_info|None). err_info = classify_att(...) si refus."""
+    try:
+        return bytes(await client.read_gatt_descriptor(h)), None
+    except Exception as e:  # noqa: BLE001 — bluepy lève btle.BTLEException (hors BleakError)
+        return None, classify_att(e, "read")
+
+
+async def read_raw(client, handle, follow=True, _depth=0):
+    """Lit un handle en BRUT et l'affiche. Si la valeur est une déclaration de
+    caractéristique (0x2803) pointant vers handle+1, suit le pointeur et lit
+    aussi la valeur (une fois, pas de récursion en boucle)."""
+    data, err = await _raw_read_handle(client, handle)
+    if err is not None:
+        if err["code"] is not None:
+            print(f"0x{handle:04x} : {err['name']} (0x{err['code']:02x}) — "
+                  f"l'attribut existe mais refuse la lecture.")
+        else:
+            print(f"0x{handle:04x} : lecture impossible ({err['error']}).")
+        return
+    print(f"0x{handle:04x} : {read_display(data)}")
+    decl = _decode_char_declaration(data)
+    if decl and decl[1] == handle + 1:  # pointeur cohérent -> vraie déclaration
+        props, vhandle, uuid, letters = decl
+        print(f"  └─ déclaration 0x2803 : caractéristique {uuid}, "
+              f"props {'/'.join(letters) or '—'}, valeur à 0x{vhandle:04x}.")
+        if follow and _depth == 0:
+            print(f"  → lecture de la valeur à 0x{vhandle:04x} :")
+            await read_raw(client, vhandle, follow=False, _depth=1)
+
+
+async def read_char(client, handle, uuid, count=1, raw=False):
+    if raw:
+        if handle is None:
+            print("[ERREUR] --brut exige un handle (positionnel ou --hex), pas --uuid.")
+            return
+        await read_raw(client, handle)
+        return
     kind, obj = resolve(client, handle, uuid)
 
     async def read_once():
@@ -2260,7 +2342,8 @@ async def run_command(client, args, handle, uuid):
     if args.command == "info":
         await show_info(client, show_all=args.all, show_desc=args.desc, compact=args.compact)
     elif args.command == "read":
-        await read_char(client, handle, uuid, count=args.count)
+        await read_char(client, handle, uuid, count=args.count,
+                        raw=getattr(args, "brut", False))
     elif args.command == "write":
         await write_char(client, handle, uuid, args.data, hex_data=args.hex_data,
                          listen=args.listen, no_response=args.no_response, duration=args.timeout)
@@ -2450,6 +2533,10 @@ def positive_int(value: str) -> int:
 def add_read_args(p):
     p.add_argument("-n", "--count", type=positive_int, default=1,
                    help="Lire N fois sur la même connexion et afficher chaque changement de valeur")
+    p.add_argument("--brut", "--raw", dest="brut", action="store_true",
+                   help="Lecture ATT BRUTE par numéro de handle (bluepy, forcé) : "
+                        "contourne la découverte GATT, lit n'importe quel handle même CACHÉ ; "
+                        "décode et suit le pointeur si c'est une déclaration")
 
 
 def add_write_args(p, default_timeout=0):
@@ -2826,6 +2913,19 @@ async def main(args):
     if args.command not in ("info", "shell", "audit", "pair", "unpair", "report", "listen") and handle is None and uuid is None:
         print("[ERROR] Indiquez un handle (positionnel ou --hex) ou --uuid.")
         sys.exit(1)
+
+    if args.command == "read" and getattr(args, "brut", False):
+        # Lecture brute par handle = ATT direct -> bluepy obligatoire (bleak ne lit
+        # que les attributs découverts par GATT).
+        if handle is None:
+            print("[ERREUR] --brut exige un handle (positionnel ou --hex), pas --uuid.")
+            sys.exit(1)
+        if not IS_LINUX:
+            print("[ERREUR] --brut (lecture ATT brute) n'est disponible que sous Linux (bluepy).")
+            sys.exit(1)
+        if args.backend != "bluepy":
+            print("[INFO] read --brut : backend bluepy activé automatiquement (lecture ATT brute).")
+            args.backend = "bluepy"
 
     if args.backend == "bluepy":
         client = load_bluepy().BluepyClient(args.mac, iface=int(args.iface),

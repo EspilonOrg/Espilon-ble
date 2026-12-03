@@ -132,6 +132,17 @@ Vue d'ensemble détaillée (toutes les dimensions, priorités) :
       ici (setcap sur bluepy-helper). Fix au passage : `bluepy_backend._discover`
       tolère `getDescriptors` levant 0x0a (plage vide) au lieu de casser la
       découverte. ⚠️ si setcap absent → relancer en sudo.
+- [x] **`read --brut` + désambiguïsation de handle** (fait 2026-12-03) : `read`
+      résout désormais déclaration↔valeur par la règle GATT (`valeur = décl+1`,
+      Core Vol 3 Part G §3.3) au lieu de refuser « ambigu » — `resolve()` renvoie
+      le bon attribut et dit lequel. Nouveau `read <mac> <handle> --brut/--raw` :
+      lecture **ATT brute par numéro** (force bluepy), lit n'importe quel handle
+      **même caché** (sweep), décode une déclaration `0x2803` (props/UUID/pointeur)
+      et **suit le pointeur** pour lire la valeur. Helpers `_decode_char_declaration`,
+      `_props_from_byte`, `read_raw`, `_raw_read_handle`. ⚠️ handle **avant** le flag
+      (limitation argparse). VALIDÉ sur BLECTF : 0x3b→décl ff0a→0x3c, 0x37→décl
+      ff08→0x38, ambiguïté 0x3a→valeur de ff09 levée. Constat terrain : 0x3a
+      annonce `W` only (props 0x08) mais est **lisible** → divergence annoncé↔réel.
 
 **P3 / ultérieur :**
 - [ ] Accès bas niveau (HCI brut / mgmt, PHY, paramètres de connexion) — cf.

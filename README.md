@@ -385,14 +385,29 @@ python ble_tools.py read AC:EB:E6:DA:26:8A 0x29
 python ble_tools.py read AC:EB:E6:DA:26:8A --hex 29
 python ble_tools.py read AC:EB:E6:DA:26:8A --uuid 0000ff01-0000-1000-8000-00805f9b34fb
 python ble_tools.py read AC:EB:E6:DA:26:8A 0x29 -n 1000
+python ble_tools.py read AC:EB:E6:DA:26:8A 0x3b --brut   # lecture ATT brute (handle avant le flag)
 ```
 
 Le handle peut être celui de bleak ou celui de gatttool, ou celui d'un
-descripteur (voir [Désigner une cible](#désigner-une-cible)).
+descripteur (voir [Désigner une cible](#désigner-une-cible)). Les deux numéros
+d'une caractéristique (déclaration et valeur) sont acceptés : l'outil résout
+l'un vers l'autre par la règle GATT (**la valeur suit toujours la déclaration**,
+`handle_valeur = handle_déclaration + 1`) et indique ce qu'il a lu.
 
 | Option | Description |
 |---|---|
 | `-n`, `--count N` | Lire N fois **sur la même connexion** (défaut : 1). |
+| `--brut` / `--raw` | **Lecture ATT brute par numéro de handle** (force bluepy, Linux). Contourne la découverte GATT : lit *n'importe quel* handle, **même caché** (ceux révélés par `audit sweep`). Si la valeur est une déclaration `0x2803`, l'outil la décode (props, UUID, pointeur) et **suit le pointeur** pour lire aussi la valeur. ⚠️ Le handle doit venir **avant** `--brut` (ou via `--hex`) — limitation argparse. |
+
+Lecture brute d'un handle caché, puis d'une déclaration (décodée + suivie) :
+
+```
+$ python ble_tools.py read AC:EB:E6:DA:26:8A 0x3b --brut
+0x003b : 0a 3c 00 0a ff   →   LE ...
+  └─ déclaration 0x2803 : caractéristique 0xff0a, props R/W, valeur à 0x003c.
+  → lecture de la valeur à 0x003c :
+0x003c : Brute force my value 00 to ff
+```
 
 Avec `-n`, l'outil affiche la première valeur, puis chaque **changement** de
 valeur avec le numéro de la lecture, un compteur de progression, et pour
