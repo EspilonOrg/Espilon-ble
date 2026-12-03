@@ -782,9 +782,10 @@ async def show_info(client, show_all=False, show_desc=False, compact=False):
         return uuid_label(u, show_all)
 
     rows = []  # (service, carac, handle, handle gatttool, propriétés, valeur)
-    for svc in client.services:
+    # Tri par handle : la découverte bleak ne garantit aucun ordre.
+    for svc in sorted(client.services, key=lambda s: s.handle):
         first = True
-        for char in svc.characteristics:
+        for char in sorted(svc.characteristics, key=lambda c: c.handle):
             value = ""
             if "read" in char.properties:
                 try:
