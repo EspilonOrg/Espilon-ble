@@ -14,10 +14,16 @@ Exemples :
     python ble_tools.py shell AC:EB:E6:DA:26:8A      (une seule connexion, commandes interactives)
     sudo python3 ble_tools.py --backend bluepy --mtu 100 read AC:EB:E6:DA:26:8A 0x29   (Linux)
 
-Handles : bleak numérote une caractéristique par le handle de sa *déclaration*,
-alors que gatttool utilise le handle de sa *valeur* (= déclaration + 1).
-Les deux sont acceptés : si le handle donné n'est ni une caractéristique ni un
-descripteur, on cherche la caractéristique dont la valeur est à ce handle.
+Handles : une caractéristique occupe au moins deux handles — la *déclaration*
+(type 0x2803) puis la *valeur* juste après — et les outils n'affichent pas tous
+le même. Le handle exposé par bleak (`char.handle`) n'est PAS portable : selon le
+backend (BlueZ / Windows / macOS) il peut pointer la déclaration ou la valeur. On
+ne code donc jamais un handle en dur ni un décalage « +1 » comme une certitude :
+on énumère l'appareil et on se fie à ce qu'il répond. En conséquence `resolve()`
+accepte le numéro de déclaration comme celui de valeur (il cherche à ±1) et les
+lectures/écritures passent toujours par l'objet caractéristique résolu, jamais par
+un entier recalculé. Les value handles « déclaration + 1 » affichés sont des
+suppositions, signalées comme telles.
 """
 import argparse
 import asyncio
@@ -504,11 +510,22 @@ def resolve(client, handle=None, uuid=None):
     desc = services.get_descriptor(handle)
     if desc is not None:
         return "desc", desc
-    # handle de valeur façon gatttool -> déclaration = handle - 1
-    char = services.get_characteristic(handle - 1)
-    if char is not None:
-        print(f"[INFO] 0x{handle:04x} est le handle de valeur de la caractéristique 0x{handle - 1:04x}")
-        return "char", char
+    # Le numéro de bleak n'est pas portable : le handle donné peut être celui de
+    # la déclaration ou celui de la valeur, avec un écart de 1 dans un sens comme
+    # dans l'autre selon l'outil (gatttool, bleak, backend). On cherche donc à ±1
+    # et on se fie à ce que l'appareil a réellement énuméré, sans supposer le sens.
+    neighbours = [h for h in (handle - 1, handle + 1)
+                  if (c := services.get_characteristic(h)) is not None]
+    if len(neighbours) == 1:
+        found = neighbours[0]
+        print(f"[INFO] 0x{handle:04x} n'est pas numéroté tel quel ; il correspond à la "
+              f"caractéristique énumérée à 0x{found:04x} (écart de 1, decl/valeur selon l'outil).")
+        return "char", services.get_characteristic(found)
+    if len(neighbours) == 2:
+        raise BleakError(
+            f"0x{handle:04x} est ambigu : deux caractéristiques sont adjacentes "
+            f"(0x{handle - 1:04x} et 0x{handle + 1:04x}). Donnez le handle exact "
+            f"renvoyé par « scan » ou « enum », ou utilisez --uuid.")
     raise BleakError(f"Aucune caractéristique ni descripteur au handle 0x{handle:04x}")
 
 
@@ -712,13 +729,15 @@ async def show_info(client, show_all=False, show_desc=False, compact=False):
         s = " ".join(PROP_ABBR[p] if p in ps else " " for p in props)
         return s if s.strip() else ""
     table = [[*r[:4], cell(r[4]), r[5]] for r in rows]
-    headers = ["Service", "Caractéristique", "Handle", "gatttool", "Props", "Valeur"]
+    headers = ["Service", "Caractéristique", "Handle", "val.≈+1", "Props", "Valeur"]
     if not show_all:
         fit_last_column(table, headers)
     tabulate_module.MIN_PADDING = 0
     tabulate_module.PRESERVE_WHITESPACE = True
     print(tabulate(table, headers=headers, tablefmt="rounded_outline" if compact else "rounded_grid"))
     print("Props : " + "  ".join(f"{PROP_ABBR[p]}={p}" for p in props))
+    print("val.≈+1 : handle de valeur supposé (déclaration+1), à vérifier — l'outil accepte "
+          "les deux numéros (voir « Handle » ci-dessus).")
     if not show_all:
         print("Valeurs tronquées à la largeur du terminal : --all pour tout afficher.")
 
@@ -1093,7 +1112,10 @@ _SMP_NOTE = ("Note : le mode d'appairage exact (Just Works / Passkey, Legacy / S
 def _resolve_audit_chars(client, handles, uuids, as_json):
     """Résout les caractéristiques à auditer (handles/uuids, sinon toutes)."""
     if not (handles or uuids):
-        return [c for svc in client.services for c in svc.characteristics]
+        # bleak renvoie les caractéristiques dans l'ordre de découverte (haché) ;
+        # on trie par handle croissant pour une lecture naturelle de la table.
+        return sorted((c for svc in client.services for c in svc.characteristics),
+                      key=lambda c: c.handle)
     chars = []
     # en --json, les [INFO] de résolution vont sur stderr pour ne pas casser le flux
     with contextlib.redirect_stdout(sys.stderr if as_json else sys.stdout):
@@ -1134,6 +1156,7 @@ async def _audit_pass(client, chars, probe_write, write_payload, show_values):
                      announced, _probe_cell(r, show_values),
                      _probe_cell(w, show_values), verdict])
         rec = {"handle": char.handle, "value_handle": char.handle + 1,
+               "value_handle_assumed": True,
                "uuid": str(char.uuid), "properties": sorted(props),
                "read": _json_probe(r, show_values), "verdict": verdict, "severity": sev}
         if w is not None:
@@ -1143,11 +1166,13 @@ async def _audit_pass(client, chars, probe_write, write_payload, show_values):
 
 
 def _print_audit_table(rows, records, probe_write, final_note=True):
-    headers = ["Handle", "gatttool", "Caractéristique", "Annoncé", "Lecture", "Écriture", "Verdict"]
+    headers = ["Handle", "val.≈+1", "Caractéristique", "Annoncé", "Lecture", "Écriture", "Verdict"]
     tabulate_module.MIN_PADDING = 0
     print(tabulate(rows, headers=headers, tablefmt="rounded_grid"))
     print("Props : " + "  ".join(f"{PROP_ABBR[p]}={p}" for p in PROP_ABBR
                                   if any(PROP_ABBR[p] in row[3] for row in rows)))
+    print("val.≈+1 : handle de valeur supposé (déclaration+1), non garanti — l'outil accepte "
+          "aussi le handle « Handle ».")
     opens = sum(1 for r in records if r["severity"] == "open")
     secs = sum(1 for r in records if r["severity"] == "secure")
     print(f"\n{len(records)} caractéristique(s) : ⚠️ {opens} accessible(s) en clair, "
@@ -1179,11 +1204,17 @@ async def _audit_descriptors(client, chars, hide_user_desc=False):
     for char in chars:
         announces_x = "extended-properties" in set(char.properties)
         has_2900 = any(_desc_short(d.uuid) == "2900" for d in char.descriptors)
+        char_name = uuid_label(char.uuid)
+        # nom + handle de la caractéristique, affiché une fois (les descripteurs
+        # suivants restent groupés dessous, colonne vide)
+        pending = f"{char_name}\n0x{char.handle:04x}"
         # anomalie : bit X annoncé dans la déclaration mais descripteur 0x2900 absent
         if announces_x and not has_2900:
             note = "⚠ bit 'extended-properties' (X) annoncé, mais aucun descripteur 0x2900"
-            rows.append([f"0x{char.handle:04x}", "—", "0x2900 (attendu)", "✗ absent", note])
-            records.append({"char_handle": char.handle, "handle": None,
+            rows.append([pending, "—", "0x2900 (attendu)", "✗ absent", note])
+            pending = ""
+            records.append({"char_handle": char.handle, "char_uuid": str(char.uuid),
+                            "char_name": char_name, "handle": None,
                             "uuid": None, "name": "Extended Properties (attendu)",
                             "read": None, "decoded": None,
                             "anomaly": "ext_props_announced_without_2900"})
@@ -1209,9 +1240,11 @@ async def _audit_descriptors(client, chars, hide_user_desc=False):
             else:
                 decoded = "—"
                 access = _probe_cell(r, False)
-            rows.append([f"0x{char.handle:04x}", f"0x{desc.handle:04x}",
+            rows.append([pending, f"0x{desc.handle:04x}",
                          uuid_label(desc.uuid), access, decoded])
-            rec = {"char_handle": char.handle, "handle": desc.handle,
+            pending = ""
+            rec = {"char_handle": char.handle, "char_uuid": str(char.uuid),
+                   "char_name": char_name, "handle": desc.handle,
                    "uuid": str(desc.uuid), "name": uuid_label(desc.uuid),
                    "read": _json_probe(r, not masked),
                    "decoded": decoded if r["ok"] else None}
@@ -1225,7 +1258,7 @@ def _print_descriptor_table(rows):
     if not rows:
         print("Aucun descripteur sur les caractéristiques auditées.")
         return
-    headers = ["Caract.", "Descr.", "Descripteur", "Lecture", "Valeur décodée"]
+    headers = ["Caractéristique", "Descr.", "Descripteur", "Lecture", "Valeur décodée"]
     tabulate_module.MIN_PADDING = 0
     print(tabulate(rows, headers=headers, tablefmt="rounded_grid"))
     print(f"{len(rows)} ligne(s) — CCCD, User Description, Presentation Format "
@@ -1603,6 +1636,7 @@ def _gatt_structure(client):
         for ch in svc.characteristics:
             chars.append({
                 "handle": ch.handle, "value_handle": ch.handle + 1,
+                "value_handle_assumed": True,
                 "uuid": str(ch.uuid), "name": uuid_label(ch.uuid),
                 "properties": sorted(set(ch.properties)),
                 "descriptors": [{"handle": d.handle, "uuid": str(d.uuid),
@@ -2050,14 +2084,21 @@ async def _report_pairing(client, args, chars, records_before, show_values):
 # ----- énumération par balayage de handles (lecture ATT brute, bluepy) -----
 
 def _known_handles(client):
-    """handle -> libellé, pour tout ce que la découverte GATT a révélé."""
-    known = {}
+    """handle -> libellé, pour tout ce que la découverte GATT a révélé.
+
+    Le handle exposé par bleak n'étant pas garanti « déclaration » (cf. docstring
+    du module), on n'étiquette comme certain que ce que la découverte a réellement
+    renvoyé ; le +1 n'est ajouté qu'en supposition, et jamais par-dessus un handle
+    exact."""
+    known, guesses = {}, {}
     for svc in client.services:
         for ch in svc.characteristics:
-            known[ch.handle] = f"décl. {uuid_label(ch.uuid)}"
-            known[ch.handle + 1] = f"valeur {uuid_label(ch.uuid)}"
+            known[ch.handle] = f"caract. {uuid_label(ch.uuid)}"
+            guesses.setdefault(ch.handle + 1, f"valeur supposée {uuid_label(ch.uuid)}")
             for d in ch.descriptors:
                 known[d.handle] = uuid_label(d.uuid)
+    for h, label in guesses.items():
+        known.setdefault(h, label)
     return known
 
 
