@@ -568,6 +568,16 @@ PRES_FORMAT_TYPES = {
     0x19: "utf8s", 0x1A: "utf16s", 0x25: "float32", 0x26: "float64",
 }
 
+# Namespace du champ Description (0x2904). Seul le SIG est publiquement défini.
+PRES_FORMAT_NS = {0x01: "Bluetooth SIG"}
+
+
+def _sig16_name(code):
+    """Nom SIG d'un UUID 16 bits (ex. une unité GATT 0x27xx), ou None si inconnu.
+    Résolu via la table de bleak — aucune valeur codée en dur ici."""
+    name = uuidstr_to_str(f"0000{code:04x}{SIG_BASE}")
+    return name if name and name != "Unknown" else None
+
 
 def decode_cccd(raw):
     """Client Characteristic Configuration (0x2902) : bit0 = notif, bit1 = indic."""
@@ -584,7 +594,12 @@ def decode_cccd(raw):
 
 def decode_presentation_format(raw):
     """Characteristic Presentation Format (0x2904) : 7 octets
-    (format, exposant signé, unité, namespace, description)."""
+    (format, exposant signé, unité, namespace, description).
+
+    L'unité est un UUID 16 bits SIG (0x27xx) résolu en nom lisible ; le namespace
+    0x01 = Bluetooth SIG. Le champ Description est une énumération propre au
+    namespace (0x0000 = sans objet) ; pour le SIG les autres codes sont laissés
+    en hexa (table « GATT Namespace Descriptors » de l'Assigned Numbers)."""
     if len(raw) < 7:
         return f"incomplet ({raw.hex()})"
     fmt = raw[0]
@@ -592,8 +607,20 @@ def decode_presentation_format(raw):
     unit = int.from_bytes(raw[2:4], "little")
     ns = raw[4]
     desc = int.from_bytes(raw[5:7], "little")
+    if unit == 0x0000:
+        unit_txt = "0x0000 (aucune)"
+    else:
+        unit_name = _sig16_name(unit)
+        unit_txt = f"0x{unit:04x}" + (f" {unit_name}" if unit_name else "")
+    ns_txt = f"0x{ns:02x}" + (f" {PRES_FORMAT_NS[ns]}" if ns in PRES_FORMAT_NS else "")
+    if desc == 0x0000:
+        desc_txt = "0x0000 (sans objet)"
+    elif ns == 0x01:
+        desc_txt = f"0x{desc:04x} (description SIG — cf. Assigned Numbers)"
+    else:
+        desc_txt = f"0x{desc:04x}"
     return (f"type={PRES_FORMAT_TYPES.get(fmt, f'0x{fmt:02x}')}, exposant={exp}, "
-            f"unité=0x{unit:04x}, namespace=0x{ns:02x}, description=0x{desc:04x}")
+            f"unité={unit_txt}, namespace={ns_txt}, description={desc_txt}")
 
 
 def decode_ext_properties(raw):
@@ -1138,34 +1165,59 @@ async def _probe_read_descriptor(client, desc):
         return {"ok": False, **classify_att(e, "read")}
 
 
-async def _audit_descriptors(client, chars, show_values):
+async def _audit_descriptors(client, chars, hide_user_desc=False):
     """Énumère et lit (lecture seule) les descripteurs de chaque caractéristique.
     Décode CCCD / User Description / Presentation Format / Extended Properties.
-    Renvoie (rows, records). Le texte des User Description (0x2901) n'est montré
-    qu'avec --values (contenu libre potentiellement sensible)."""
+    Renvoie (rows, records). Les valeurs sont toujours affichées (indépendamment
+    de --values) ; seul --masquer-user-desc masque le texte ET le hex des User
+    Description (0x2901), contenu libre potentiellement sensible.
+
+    Corrèle aussi le descripteur Extended Properties (0x2900) avec le bit
+    'extended-properties' (X) de la déclaration : signale X annoncé sans 0x2900,
+    et 0x2900 présent sans X annoncé."""
     rows, records = [], []
     for char in chars:
+        announces_x = "extended-properties" in set(char.properties)
+        has_2900 = any(_desc_short(d.uuid) == "2900" for d in char.descriptors)
+        # anomalie : bit X annoncé dans la déclaration mais descripteur 0x2900 absent
+        if announces_x and not has_2900:
+            note = "⚠ bit 'extended-properties' (X) annoncé, mais aucun descripteur 0x2900"
+            rows.append([f"0x{char.handle:04x}", "—", "0x2900 (attendu)", "✗ absent", note])
+            records.append({"char_handle": char.handle, "handle": None,
+                            "uuid": None, "name": "Extended Properties (attendu)",
+                            "read": None, "decoded": None,
+                            "anomaly": "ext_props_announced_without_2900"})
         for desc in char.descriptors:
             r = await _probe_read_descriptor(client, desc)
             if not client.is_connected:
                 print(f"[ERREUR] connexion perdue pendant la lecture des descripteurs "
                       f"de 0x{char.handle:04x}.")
                 return rows, records
+            short = _desc_short(desc.uuid)
+            masked = short == "2901" and hide_user_desc
+            anomaly = None
             if r["ok"]:
-                if _desc_short(desc.uuid) == "2901" and not show_values:
-                    decoded = f"User Description ({len(r['value'])} o) — -v pour le texte"
+                if masked:
+                    decoded = f"User Description ({len(r['value'])} o) — masqué"
                 else:
                     decoded = decode_descriptor(desc.uuid, r["value"])
+                # anomalie : 0x2900 présent mais bit X non annoncé dans la déclaration
+                if short == "2900" and not announces_x:
+                    decoded += "  ⚠ présent sans bit X annoncé"
+                    anomaly = "ext_props_2900_without_announced_x"
                 access = f"✓ ({len(r['value'])} o)"
             else:
                 decoded = "—"
                 access = _probe_cell(r, False)
             rows.append([f"0x{char.handle:04x}", f"0x{desc.handle:04x}",
                          uuid_label(desc.uuid), access, decoded])
-            records.append({"char_handle": char.handle, "handle": desc.handle,
-                            "uuid": str(desc.uuid), "name": uuid_label(desc.uuid),
-                            "read": _json_probe(r, show_values),
-                            "decoded": decoded if r["ok"] else None})
+            rec = {"char_handle": char.handle, "handle": desc.handle,
+                   "uuid": str(desc.uuid), "name": uuid_label(desc.uuid),
+                   "read": _json_probe(r, not masked),
+                   "decoded": decoded if r["ok"] else None}
+            if anomaly:
+                rec["anomaly"] = anomaly
+            records.append(rec)
     return rows, records
 
 
@@ -1176,8 +1228,9 @@ def _print_descriptor_table(rows):
     headers = ["Caract.", "Descr.", "Descripteur", "Lecture", "Valeur décodée"]
     tabulate_module.MIN_PADDING = 0
     print(tabulate(rows, headers=headers, tablefmt="rounded_grid"))
-    print(f"{len(rows)} descripteur(s) — CCCD, User Description, Presentation Format, "
-          "Extended Properties décodés (lecture seule).")
+    print(f"{len(rows)} ligne(s) — CCCD, User Description, Presentation Format "
+          "(unité/namespace/description), Extended Properties décodés (lecture seule). "
+          "⚠ = incohérence bit X ↔ descripteur 0x2900.")
 
 
 def _pair_opened(recs_before, recs_after):
@@ -1397,7 +1450,8 @@ async def _audit_connected(client, args, levels):
         else:
             _print_audit_table(rows, records, False)
         if getattr(args, "descripteurs", False):
-            drows, drecords = await _audit_descriptors(client, chars, args.values)
+            drows, drecords = await _audit_descriptors(
+                client, chars, getattr(args, "masquer_user_desc", False))
             if as_json:
                 results["gatt_descripteurs"] = drecords
             else:
@@ -2366,6 +2420,9 @@ def add_audit_args(p):
     p.add_argument("--descripteurs", action="store_true",
                    help="Niveau 'gatt' : auditer aussi les descripteurs (CCCD 0x2902, "
                         "User Description 0x2901, Presentation Format 0x2904, Extended Properties)")
+    p.add_argument("--masquer-user-desc", action="store_true",
+                   help="Niveau 'gatt' : masquer le texte des User Description (0x2901) "
+                        "dans --descripteurs (affiché par défaut)")
     p.add_argument("--smp", action="store_true",
                    help="Niveau 'appairage' : capturer le SMP via btmon (méthode, "
                         "LE Secure Connections vs Legacy, taille de clé). Linux ; "
