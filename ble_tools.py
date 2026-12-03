@@ -836,10 +836,63 @@ async def _raw_read_handle(client, h):
         return None, classify_att(e, "read")
 
 
-async def read_raw(client, handle, follow=True, _depth=0):
-    """Lit un handle en BRUT et l'affiche. Si la valeur est une déclaration de
-    caractéristique (0x2803) pointant vers handle+1, suit le pointeur et lit
-    aussi la valeur (une fois, pas de récursion en boucle)."""
+def _explain_raw_attribute(client, handle, data):
+    """Affiche les lignes d'explication (-v) de l'attribut lu en brut.
+
+    Renvoie le handle de valeur à suivre si `data` est une déclaration de
+    caractéristique cohérente (0x2803 pointant vers handle+1), sinon None.
+
+    Rappel : une lecture ATT ne renvoie QUE la valeur, jamais le type (l'UUID).
+    Pour savoir qu'un handle est un CCCD (0x2902) ou un autre descripteur, et à
+    quelle caractéristique il se rattache, on interroge donc la table GATT
+    découverte à la connexion (Find Information) — pas les octets lus. Le
+    rattachement CCCD -> caractéristique est purement positionnel dans GATT."""
+    # 1) déclaration de caractéristique (0x2803) : détectée sur la forme + pointeur.
+    decl = _decode_char_declaration(data)
+    if decl and decl[1] == handle + 1:
+        props, vhandle, uuid, letters = decl
+        print(f"  └─ déclaration 0x2803 : caractéristique {uuid}, "
+              f"props {'/'.join(letters) or '—'}, valeur à 0x{vhandle:04x}.")
+        return vhandle
+    # 2) descripteur connu via la table GATT (le type vient de la table, pas du read).
+    desc = None
+    services = getattr(client, "services", None)
+    if services is not None:
+        try:
+            desc = services.get_descriptor(handle)
+        except Exception:  # noqa: BLE001
+            desc = None
+    if desc is not None:
+        parent = None
+        phandle = getattr(desc, "characteristic_handle", None)
+        if phandle is not None:
+            try:
+                parent = services.get_characteristic(phandle)
+            except Exception:  # noqa: BLE001
+                parent = None
+        ptxt = (f" de la caractéristique {uuid_label(parent.uuid)} (@0x{parent.handle:04x})"
+                if parent is not None else "")
+        if _desc_short(desc.uuid) == "2902":  # CCCD : on décode aussi la valeur (2 octets)
+            print(f"  └─ CCCD (0x2902){ptxt}.")
+            print(f"     valeur = {decode_cccd(data)} "
+                  f"(01 00 = notif, 02 00 = indic, 03 00 = les deux, 00 00 = off).")
+        else:
+            print(f"  └─ descripteur {uuid_label(desc.uuid)}{ptxt}.")
+        return None
+    # 3) handle hors table (caché) : le type n'est pas connu depuis une lecture brute.
+    if len(data) == 2:
+        print("  └─ 2 octets : peut-être un CCCD, mais le type n'est pas confirmé — "
+              "une lecture ATT ne renvoie pas l'UUID (énumère avec « info » ou Find Information).")
+    return None
+
+
+async def read_raw(client, handle, follow=True, _depth=0, verbose=False):
+    """Lit un handle en BRUT et affiche sa valeur.
+
+    Par défaut : affiche seulement la valeur du handle demandé. Avec
+    verbose=True (-v), ajoute le décodage de l'attribut : déclaration de
+    caractéristique (0x2803) suivie de la lecture de la valeur pointée, ou
+    descripteur connu (CCCD 0x2902 et sa caractéristique, etc.)."""
     data, err = await _raw_read_handle(client, handle)
     if err is not None:
         if err["code"] is not None:
@@ -849,23 +902,23 @@ async def read_raw(client, handle, follow=True, _depth=0):
             print(f"0x{handle:04x} : lecture impossible ({err['error']}).")
         return
     print(f"0x{handle:04x} : {read_display(data)}")
-    decl = _decode_char_declaration(data)
-    if decl and decl[1] == handle + 1:  # pointeur cohérent -> vraie déclaration
-        props, vhandle, uuid, letters = decl
-        print(f"  └─ déclaration 0x2803 : caractéristique {uuid}, "
-              f"props {'/'.join(letters) or '—'}, valeur à 0x{vhandle:04x}.")
-        if follow and _depth == 0:
-            print(f"  → lecture de la valeur à 0x{vhandle:04x} :")
-            await read_raw(client, vhandle, follow=False, _depth=1)
+    if not verbose:
+        return
+    vhandle = _explain_raw_attribute(client, handle, data)
+    if vhandle is not None and follow and _depth == 0:  # suivre le pointeur de déclaration
+        print(f"  → lecture de la valeur à 0x{vhandle:04x} :")
+        await read_raw(client, vhandle, follow=False, _depth=1, verbose=True)
 
 
-async def read_char(client, handle, uuid, count=1, raw=False):
+async def read_char(client, handle, uuid, count=1, raw=False, verbose=False):
     if raw:
         if handle is None:
             print("[ERREUR] --brut exige un handle (positionnel ou --hex), pas --uuid.")
             return
-        await read_raw(client, handle)
+        await read_raw(client, handle, verbose=verbose)
         return
+    if verbose:
+        print("[INFO] -v n'ajoute du détail qu'avec --brut (lecture ATT brute).")
     kind, obj = resolve(client, handle, uuid)
 
     async def read_once():
@@ -2353,7 +2406,8 @@ async def run_command(client, args, handle, uuid):
         await show_info(client, show_all=args.all, show_desc=args.desc, compact=args.compact)
     elif args.command == "read":
         await read_char(client, handle, uuid, count=args.count,
-                        raw=getattr(args, "brut", False))
+                        raw=getattr(args, "brut", False),
+                        verbose=getattr(args, "verbose", False))
     elif args.command == "write":
         await write_char(client, handle, uuid, args.data, hex_data=args.hex_data,
                          listen=args.listen, no_response=args.no_response, duration=args.timeout)
@@ -2545,8 +2599,12 @@ def add_read_args(p):
                    help="Lire N fois sur la même connexion et afficher chaque changement de valeur")
     p.add_argument("--brut", "--raw", dest="brut", action="store_true",
                    help="Lecture ATT BRUTE par numéro de handle (bluepy, forcé) : "
-                        "contourne la découverte GATT, lit n'importe quel handle même CACHÉ ; "
-                        "décode et suit le pointeur si c'est une déclaration")
+                        "contourne la découverte GATT, lit n'importe quel handle même CACHÉ. "
+                        "Par défaut, affiche seulement la valeur (utiliser -v pour le décodage)")
+    p.add_argument("-v", "--verbose", action="store_true",
+                   help="Avec --brut : explique l'attribut lu — déclaration 0x2803 "
+                        "(+ lecture de la valeur pointée), CCCD 0x2902 et sa caractéristique, "
+                        "autres descripteurs. Sans -v, seule la valeur est affichée")
 
 
 def add_write_args(p, default_timeout=0):

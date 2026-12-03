@@ -385,7 +385,8 @@ python ble_tools.py read AC:EB:E6:DA:26:8A 0x29
 python ble_tools.py read AC:EB:E6:DA:26:8A --hex 29
 python ble_tools.py read AC:EB:E6:DA:26:8A --uuid 0000ff01-0000-1000-8000-00805f9b34fb
 python ble_tools.py read AC:EB:E6:DA:26:8A 0x29 -n 1000
-python ble_tools.py read AC:EB:E6:DA:26:8A 0x3b --brut   # lecture ATT brute (handle avant le flag)
+python ble_tools.py read AC:EB:E6:DA:26:8A 0x3b --brut      # lecture ATT brute : valeur seule
+python ble_tools.py read AC:EB:E6:DA:26:8A 0x3b --brut -v   # + décodage (déclaration, CCCD...)
 ```
 
 Le handle peut être celui de bleak ou celui de gatttool, ou celui d'un
@@ -397,16 +398,34 @@ l'un vers l'autre par la règle GATT (**la valeur suit toujours la déclaration*
 | Option | Description |
 |---|---|
 | `-n`, `--count N` | Lire N fois **sur la même connexion** (défaut : 1). |
-| `--brut` / `--raw` | **Lecture ATT brute par numéro de handle** (force bluepy, Linux). Contourne la découverte GATT : lit *n'importe quel* handle, **même caché** (ceux révélés par `audit sweep`). Si la valeur est une déclaration `0x2803`, l'outil la décode (props, UUID, pointeur) et **suit le pointeur** pour lire aussi la valeur. ⚠️ Le handle doit venir **avant** `--brut` (ou via `--hex`) — limitation argparse. |
+| `--brut` / `--raw` | **Lecture ATT brute par numéro de handle** (force bluepy, Linux). Contourne la découverte GATT : lit *n'importe quel* handle, **même caché** (ceux révélés par `audit sweep`). Par défaut, affiche **seulement la valeur** du handle demandé. ⚠️ Le handle doit venir **avant** `--brut` (ou via `--hex`) — limitation argparse. |
+| `-v`, `--verbose` | Avec `--brut` : **décode l'attribut lu**. Si c'est une déclaration `0x2803`, affiche props/UUID/pointeur et **suit le pointeur** pour lire aussi la valeur. Si c'est un **CCCD `0x2902`** (ou un autre descripteur), le nomme et indique **à quelle caractéristique** il se rattache, en décodant la valeur du CCCD. Le type (UUID) et le rattachement viennent de la **table GATT** (Find Information) : une lecture ATT ne renvoie jamais que la valeur. |
 
-Lecture brute d'un handle caché, puis d'une déclaration (décodée + suivie) :
+Par défaut, `--brut` lit juste la valeur — un handle caché, par exemple :
 
 ```
 $ python ble_tools.py read AC:EB:E6:DA:26:8A 0x3b --brut
 0x003b : 0a 3c 00 0a ff   →   LE ...
+```
+
+Avec `-v`, une **déclaration** est décodée et sa valeur suivie :
+
+```
+$ python ble_tools.py read AC:EB:E6:DA:26:8A 0x3b --brut -v
+0x003b : 0a 3c 00 0a ff   →   LE ...
   └─ déclaration 0x2803 : caractéristique 0xff0a, props R/W, valeur à 0x003c.
   → lecture de la valeur à 0x003c :
 0x003c : Brute force my value 00 to ff
+```
+
+Et un **CCCD** est reconnu et rattaché à sa caractéristique (sinon, une
+lecture brute n'affiche que `00 00`, sans dire que c'est un CCCD) :
+
+```
+$ python ble_tools.py read AC:EB:E6:DA:26:8A 0x46 --brut -v
+0x0046 : 00 00   →   LE 0 · BE 0
+  └─ CCCD (0x2902) de la caractéristique 0xff0e (@0x0044).
+     valeur = désactivé (off) (01 00 = notif, 02 00 = indic, 03 00 = les deux, 00 00 = off).
 ```
 
 Avec `-n`, l'outil affiche la première valeur, puis chaque **changement** de
