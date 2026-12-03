@@ -106,16 +106,56 @@ def load_bluepy():
 
 # ---------------------------------------------------------------- utilitaires
 
-def fmt_value(data: bytes) -> str:
-    """Texte si la valeur est imprimable, sinon hex."""
+def as_text(data: bytes):
+    """Renvoie la valeur en texte si elle est imprimable, sinon None."""
     data = bytes(data)
     try:
         text = data.decode("utf-8").rstrip("\x00")
-        if text.isprintable() and (text or not data):
-            return text
     except UnicodeDecodeError:
-        pass
-    return data.hex()
+        return None
+    return text if text.isprintable() and (text or not data) else None
+
+
+def fmt_value(data: bytes) -> str:
+    """Texte si la valeur est imprimable, sinon hex (ordre du fil)."""
+    text = as_text(data)
+    return text if text is not None else bytes(data).hex()
+
+
+def hex_spaced(data: bytes) -> str:
+    """Hex avec un espace par octet : « 2c 01 » plutôt que « 2c01 »."""
+    return " ".join(f"{b:02x}" for b in bytes(data))
+
+
+def int_views(data: bytes):
+    """Lecture entière d'une valeur courte, dans les deux ordres d'octets.
+
+    Le BLE stocke presque tout en little-endian, mais rien ne le garantit pour
+    une valeur générique : on montre les deux et on laisse l'utilisateur trancher
+    au lieu de supposer (ex. « 2c 01 » = 300 en LE, PAS 11265). Renvoie None si
+    ça n'a pas de sens (valeur vide ou trop longue pour être un entier)."""
+    data = bytes(data)
+    n = len(data)
+    if n == 0 or n > 8:
+        return None
+    le = int.from_bytes(data, "little")
+    if n == 1:
+        return str(le)
+    be = int.from_bytes(data, "big")
+    return f"LE {le} · BE {be}"
+
+
+def read_display(data: bytes) -> str:
+    """Affichage d'une valeur lue : texte tel quel, sinon octets + lectures LE/BE
+    pour désamorcer le piège de l'endianness (utilisé par la commande `read`)."""
+    data = bytes(data)
+    text = as_text(data)
+    if text is not None:
+        return text
+    views = int_views(data)
+    if views is None:
+        return data.hex()
+    return f"{hex_spaced(data)}   →   {views}"
 
 
 def parse_handle(value: str) -> int:
@@ -751,14 +791,14 @@ async def read_char(client, handle, uuid, count=1):
         return await client.read_gatt_char(obj)
 
     if count <= 1:
-        print(fmt_value(await read_once()))
+        print(read_display(await read_once()))
         return
 
     # N lectures sur la même connexion ; on signale chaque changement de valeur
     t0 = time.monotonic()
     previous = None
     for i in range(1, count + 1):
-        text = fmt_value(await read_once())
+        text = read_display(await read_once())
         if text != previous:
             if previous is not None:
                 print(" " * 40, end="\r")
