@@ -124,6 +124,7 @@ bleak n'est alors pas obligatoire : sans lui, seul `--backend bluepy` marche.
 | `pair` / `unpair` | Appairer (SMP) pour chiffrer le lien, ou supprimer l'appairage ; à encadrer de deux `audit` pour comparer | Oui |
 | `shell` | Session interactive : `info`, `read`, `write`, `listen`, `brute`, `audit`, `pair`, `unpair` sur une seule connexion | Oui (une seule) |
 | `report` | Rapport consolidé d'un appareil (advertising + GATT + audit) en Markdown, JSON ou HTML ; lecture seule (sauf `--pair`) | Oui |
+| `sweep` | Énumérer la table d'attributs par balayage ATT brut — révèle les handles **cachés** (hors découverte GATT). **bluepy requis** | Oui |
 | `doctor` | Diagnostiquer l'environnement (Python, backends, BlueZ, service, adaptateur) | Non (ne se connecte à rien) |
 
 En ligne de commande, chaque commande qui se connecte ouvre **sa propre
@@ -164,6 +165,7 @@ Décider vite :
 | trouver une valeur par force brute, ou sonder des longueurs | `brute` (`--lengths`) |
 | savoir ce qui est accessible sans puis avec appairage | `audit gatt` puis `audit appairage` |
 | un rapport à garder / partager / comparer | `report` (`--format html`, `--diff`) |
+| trouver des attributs **cachés** (hors découverte) | `sweep` (bluepy) |
 | enchaîner plusieurs commandes sans reconnecter | `shell` |
 | vérifier que l'environnement est prêt | `doctor` |
 
@@ -827,6 +829,35 @@ Chaque ligne est marquée `✓` (ok), `!` (point à surveiller) ou `✗`
 (prérequis bloquant). Le code de sortie est `0` si l'environnement est prêt,
 `1` s'il manque un prérequis bloquant — pratique en script ou avant une
 démo. C'est le premier réflexe quand un scan ne trouve rien.
+
+---
+
+## sweep : énumération par balayage de handles
+
+Les propriétés GATT (`R W N …`) sont **annoncées** et peuvent mentir ; les vraies
+permissions ne se découvrent qu'en **essayant** et en lisant le code d'erreur
+ATT. Mieux : un serveur peut avoir des attributs **cachés**, qui ne sortent pas
+de la découverte GATT mais répondent quand même à une lecture directe par handle.
+
+`sweep` lit **chaque handle** d'une plage en **ATT brut** et classe la réponse :
+
+- **lisible** → l'attribut existe et fuit sa valeur ;
+- **protégé** → il existe mais refuse (`Read Not Permitted` 0x02, ou sécurité
+  0x05/0x0f) — un `0x02` **prouve l'existence** du handle, utile en énumération ;
+- **vide** (`Attribute Not Found` 0x0a / `Invalid Handle` 0x01) → rien à ce handle.
+
+Les handles qui existent mais **n'apparaissent pas** dans la découverte GATT sont
+marqués **⚠️ CACHÉ**.
+
+```
+sudo python3 ble_tools.py --backend bluepy sweep AC:EB:E6:DA:26:8A
+sudo python3 ble_tools.py --backend bluepy sweep AC:EB:E6:DA:26:8A -r 0x0001-0x00ff
+```
+
+⚠️ **bluepy requis** (`sudo`, Linux) : la lecture ATT brute par handle n'est pas
+possible via bleak/BlueZ, qui ne lit que les attributs **découverts**. Sans
+`--backend bluepy`, `sweep` refuse avec un message explicite. Disponible aussi
+en un clic dans l'interface web (bouton **🔍 Sweep**, serveur lancé en bluepy).
 
 ---
 

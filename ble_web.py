@@ -216,6 +216,42 @@ async def api_read_all(request):
     return web.json_response({"ok": True, "values": out})
 
 
+async def api_sweep(request):
+    """Balaye les handles en lecture ATT brute (bluepy) pour révéler les attributs
+    cachés. Classe chaque handle par le code d'erreur ATT."""
+    st = request.app["state"]
+    if st.client is None or not st.client.is_connected:
+        return web.json_response({"ok": False, "error": "pas connecté"})
+    if st.backend != "bluepy":
+        return web.json_response({"ok": False, "error":
+            "le balayage exige le backend bluepy (lecture ATT brute par handle). "
+            "Relance : sudo python3 ble_web.py --backend bluepy"})
+    body = await request.json()
+    start = max(1, int(body.get("start", 0x0001)))
+    end = min(0xFFFF, int(body.get("end", 0x00FF)))
+    if end - start > 0x600:                     # garde-fou (temps)
+        end = start + 0x600
+    known = set()
+    for svc in st.client.services:
+        for ch in svc.characteristics:
+            known.update({ch.handle, ch.handle + 1, *(d.handle for d in ch.descriptors)})
+    out = []
+    async with st.lock:
+        for h in range(start, end + 1):
+            try:
+                data = bytes(await st.client.read_gatt_descriptor(h))
+                out.append({"handle": h, "etat": "lisible", "detail": f"{len(data)} o",
+                            "hex": data.hex(), "ascii": _ascii(data), "hidden": h not in known})
+            except Exception as e:  # noqa: BLE001
+                etat, detail = bt._sweep_classify(e)
+                if etat != "vide":
+                    out.append({"handle": h, "etat": etat, "detail": detail,
+                                "hidden": h not in known})
+            if not st.client.is_connected:
+                break
+    return web.json_response({"ok": True, "results": out, "range": [start, end]})
+
+
 async def api_subscribe(request):
     """Abonne aux notifications. body.handles = liste, ou body.all = True pour
     TOUTES les caractéristiques (force : on ignore les propriétés annoncées)."""
@@ -329,6 +365,7 @@ def build_app(iface="0", backend="bleak"):
         web.post("/api/disconnect", api_disconnect),
         web.post("/api/read", api_read),
         web.post("/api/read_all", api_read_all),
+        web.post("/api/sweep", api_sweep),
         web.post("/api/write", api_write),
         web.post("/api/subscribe", api_subscribe),
         web.post("/api/unsubscribe", api_unsubscribe),

@@ -120,6 +120,16 @@ Vue d'ensemble détaillée (toutes les dimensions, priorités) :
       connexion ; chaque notif préfixée de son handle. Rétro-compatible (1 handle).
       Helper `add_listen_targets`, `listen()` multi. Validé CLI + shell.
 
+**Énumération (nouveau, 2026-12-03) :**
+- [x] **`sweep`** : balayage ATT brut par handle (bluepy) qui révèle les attributs
+      **cachés** (hors découverte GATT), classés par code d'erreur ATT (lisible /
+      protégé 0x02·0x05·0x0f / vide 0x0a·0x01), handles cachés marqués ⚠️ CACHÉ.
+      Helpers `sweep`, `_sweep_classify`, `_known_handles`. Web : `/api/sweep` +
+      bouton 🔍 Sweep (modal). ⚠️ bluepy + sudo. **Non validé end-to-end** (pas de
+      sudo en session) : logique de classification + parseur + refus bleak + modal
+      web testés ; le balayage réel reste à faire avec `sudo --backend bluepy` sur
+      une cible présente.
+
 **P3 / ultérieur :**
 - [ ] Accès bas niveau (HCI brut / mgmt, PHY, paramètres de connexion) — cf.
       mémoire : lib maison possible (scapy/D-Bus/btmgmt), **pas bluepy**.

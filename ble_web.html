@@ -68,6 +68,16 @@ td.vcol{width:99%}   /* la colonne Valeur prend l'espace restant */
 .hexpfx{color:var(--sub);font-weight:700}.hexv{color:var(--open)}
 .chgt{color:var(--accent);font-weight:600}
 .flasherr{animation:flr .9s}@keyframes flr{from{background:var(--danger);color:#fff}to{}}
+/* modal sweep */
+.modal{position:fixed;inset:0;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;z-index:50;padding:16px}
+.modalbox{background:var(--panel);border:1px solid var(--border);border-radius:12px;width:min(760px,96vw);max-height:88vh;display:flex;flex-direction:column;padding:14px}
+.modalhead{display:flex;gap:8px;align-items:center;flex-wrap:wrap;border-bottom:1px solid var(--border);padding-bottom:.5rem}
+#swResults{overflow:auto}
+#swResults table{width:100%;border-collapse:collapse;font-size:.84rem}
+#swResults th,#swResults td{text-align:left;padding:.3rem .5rem;border-bottom:1px solid var(--border);white-space:nowrap}
+#swResults tr.hid{background:color-mix(in srgb,var(--open) 16%,transparent)}
+.etat-ok{color:var(--secure);font-weight:600}.etat-warn{color:var(--open);font-weight:600}
+.hidtag{color:var(--open);font-weight:700}
 .wcell{display:flex;gap:4px;align-items:center}.wcell input{width:120px}
 .iconbtn{background:var(--chip);color:var(--fg);padding:.15rem .4rem}
 
@@ -129,6 +139,7 @@ border:1px solid var(--border);border-radius:7px;padding:.45rem;font:inherit}
     <label><input type="checkbox" id="auto" onchange="toggleAuto()"> auto 5 s</label>
     <button class="sm" onclick="subscribeAll()" title="tente chaque caractéristique, même non annoncée">📡 Tout</button>
     <button class="sec sm" onclick="unsubAll()">désabo</button>
+    <button class="sm" onclick="openSweep()" title="énumérer les handles cachés par balayage ATT brut (bluepy)">🔍 Sweep</button>
     <span style="width:1px;height:20px;background:var(--border)"></span>
     <span class="fbhint">écriture : ascii, ou <code>0x…</code> = hex</span>
     <label><input type="checkbox" id="gresp" checked> avec réponse</label>
@@ -148,6 +159,22 @@ border:1px solid var(--border);border-radius:7px;padding:.45rem;font:inherit}
     </aside>
   </div>
 </section>
+
+<!-- modal sweep -->
+<div id="sweepModal" class="modal hidden">
+  <div class="modalbox">
+    <div class="modalhead">
+      <b>🔍 Balayage ATT — révéler les handles cachés</b>
+      <span class="grow"></span>
+      <label>handles 0x<input id="swStart" value="0001" size="4" style="width:3.6em"></label>
+      <label>→ 0x<input id="swEnd" value="00ff" size="4" style="width:3.6em"></label>
+      <button class="sm" onclick="runSweep()">Lancer</button>
+      <button class="sec sm" onclick="closeSweep()">✕</button>
+    </div>
+    <div id="swMsg" class="muted" style="margin:.4rem 0"></div>
+    <div id="swResults"></div>
+  </div>
+</div>
 
 <script>
 const $=s=>document.querySelector(s);
@@ -347,6 +374,29 @@ function journal(h,hex,ascii,tag){
 }
 function clearJournal(){jN=0;$('#jcount').textContent='0';$('#jlist').innerHTML='<div class="placeholder">Changements & notifications apparaîtront ici.</div>';}
 function toggleJournal(){$('#journal').classList.toggle('hid');}
+
+/* ---- SWEEP (énumération handles cachés) ---- */
+const ETAT_CLS={"lisible":"etat-ok","protégé":"etat-warn"};
+function openSweep(){$('#sweepModal').classList.remove('hidden');
+  $('#swMsg').innerHTML=BACKEND==='bluepy'?'<span class="muted">lis tous les handles de la plage en ATT brut ; révèle ceux hors découverte GATT.</span>'
+    :'<span class="err">Le balayage exige le backend bluepy. Relance : <code>sudo python3 ble_web.py --backend bluepy</code></span>';}
+function closeSweep(){$('#sweepModal').classList.add('hidden');}
+async function runSweep(){
+  const start=parseInt($('#swStart').value,16)||1, end=parseInt($('#swEnd').value,16)||0xff;
+  $('#swMsg').textContent='balayage en cours… (ça peut prendre quelques secondes)';$('#swResults').innerHTML='';
+  const r=await api('/api/sweep',{start,end});
+  if(!r.ok){$('#swMsg').innerHTML='<span class="err">'+esc(r.error)+'</span>';return;}
+  const caches=r.results.filter(x=>x.hidden).length;
+  $('#swMsg').innerHTML=`${r.results.length} attribut(s), dont <b class="hidtag">${caches} caché(s)</b> (hors découverte GATT) · 0x${start.toString(16).padStart(4,'0')}→0x${end.toString(16).padStart(4,'0')}`;
+  $('#swResults').innerHTML='<table><thead><tr><th>Handle</th><th>État</th><th>Détail</th><th>Valeur</th><th>Découverte</th></tr></thead><tbody>'+
+    r.results.map(x=>`<tr class="${x.hidden?'hid':''}">
+      <td><code>${hx(x.handle)}</code></td>
+      <td class="${ETAT_CLS[x.etat]||'muted'}">${esc(x.etat)}</td>
+      <td class="muted">${esc(x.detail||'')}</td>
+      <td>${x.hex!==undefined?fmtVal(x.hex,x.ascii):'<span class="muted">—</span>'}</td>
+      <td>${x.hidden?'<span class="hidtag">⚠️ CACHÉ</span>':'<span class="muted">découvert</span>'}</td></tr>`).join('')+
+    '</tbody></table>';
+}
 
 /* ---- SSE ---- */
 function startSSE(){const es=new EventSource('/api/events');

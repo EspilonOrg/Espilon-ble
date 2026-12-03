@@ -1993,6 +1993,87 @@ async def _report_pairing(client, args, chars, records_before, show_values):
     return block
 
 
+# ----- énumération par balayage de handles (lecture ATT brute, bluepy) -----
+
+def _known_handles(client):
+    """handle -> libellé, pour tout ce que la découverte GATT a révélé."""
+    known = {}
+    for svc in client.services:
+        for ch in svc.characteristics:
+            known[ch.handle] = f"décl. {uuid_label(ch.uuid)}"
+            known[ch.handle + 1] = f"valeur {uuid_label(ch.uuid)}"
+            for d in ch.descriptors:
+                known[d.handle] = uuid_label(d.uuid)
+    return known
+
+
+def _sweep_classify(exc):
+    """Erreur de lecture d'un handle -> (état, détail). 'vide' = pas d'attribut."""
+    info = classify_att(exc, "read")
+    code, low = info["code"], str(exc).lower()
+    if code in (0x01, 0x0A) or "not found" in low or "invalid handle" in low:
+        return "vide", None
+    if code == 0x02:
+        return "protégé", "Read Not Permitted (existe mais lecture interdite)"
+    if code in ATT_SECURITY:
+        return "protégé", f"{ATT_ERRORS[code]} (existe, sécurité requise)"
+    if code is not None:
+        return "existe", ATT_ERRORS[code]
+    return "existe?", (info["name"] or str(exc)[:40])  # erreur non mappée : probablement présent
+
+
+async def sweep(client, backend="bleak", rng=None, as_json=False):
+    """Balaye les handles en lecture ATT BRUTE (par handle) pour cartographier la
+    table d'attributs — y compris les handles CACHÉS que la découverte GATT ne
+    renvoie pas. Classe chaque handle par le code d'erreur ATT. bluepy requis
+    (bleak/BlueZ ne lit que les attributs découverts)."""
+    out = sys.stderr if as_json else sys.stdout
+    if backend != "bluepy":
+        print("[REFUS] 'sweep' exige --backend bluepy : la lecture ATT brute par handle "
+              "n'est pas possible via bleak/BlueZ (qui ne lit que les attributs découverts). "
+              "Relance : sudo python3 ble_tools.py --backend bluepy sweep <mac>", file=out)
+        return
+    known = _known_handles(client)
+    maxk = max(known) if known else 0x20
+    start, end = rng or (0x0001, min(0xFFFF, max(0x00FF, maxk + 0x30)))
+    if not as_json:
+        print(f"Balayage ATT des handles 0x{start:04x}→0x{end:04x} (bluepy, lecture brute)…")
+        if end - start > 0x400:
+            print(f"[INFO] {end - start + 1} handles à lire (~{(end-start)*0.06:.0f}s) : sois patient.")
+
+    rows, records, counts, vides = [], [], {"lisible": 0, "protégé": 0, "existe": 0, "existe?": 0}, 0
+    for h in range(start, end + 1):
+        try:
+            data = bytes(await client.read_gatt_descriptor(h))
+            etat, detail = "lisible", f"{len(data)} o"
+        except Exception as e:  # noqa: BLE001
+            if not client.is_connected:
+                print("[ERREUR] connexion perdue pendant le balayage.", file=out)
+                break
+            etat, detail = _sweep_classify(e)
+        if etat == "vide":
+            vides += 1
+            continue
+        counts[etat] = counts.get(etat, 0) + 1
+        hidden = h not in known
+        rows.append([f"0x{h:04x}", etat, detail or "",
+                     "⚠️ CACHÉ" if hidden else known.get(h, "")])
+        records.append({"handle": h, "etat": etat, "detail": detail,
+                        "hidden": hidden, "known": known.get(h)})
+
+    if as_json:
+        print(json.dumps({"sweep": records, "range": [start, end],
+                          "vides": vides}, indent=2, ensure_ascii=False))
+        return
+    print(tabulate(rows, headers=["Handle", "État", "Détail", "Découverte"],
+                   tablefmt="rounded_grid") if rows else "Aucun attribut dans la plage.")
+    caches = sum(1 for r in records if r["hidden"])
+    print(f"\n{len(records)} attribut(s) existant(s) : {counts['lisible']} lisible(s), "
+          f"{counts['protégé']} protégé(s)"
+          + (f", {counts['existe'] + counts['existe?']} autre(s)" if counts['existe'] + counts['existe?'] else "")
+          + f" — dont ⚠️ {caches} CACHÉ(S) (hors découverte GATT). {vides} handle(s) vide(s).")
+
+
 async def report(client, args, adv):
     """Rapport consolidé d'un appareil : advertising (pré-scan) + structure GATT
     + audit d'accès. Lecture seule PAR DÉFAUT (n'écrit rien, n'appaire pas) ; avec
@@ -2518,6 +2599,12 @@ def build_parser():
                           help="Avec --pair : capturer le SMP via btmon (méthode, SC/Legacy, taille de clé ; sudo+Linux)")
     report_p.add_argument("--diff", metavar="BASELINE.json", help="Comparer à un rapport JSON antérieur (report --json) et afficher les changements (code de sortie 2 si différences)")
 
+    sweep_p = sub.add_parser("sweep", help="Énumérer la table d'attributs par balayage ATT brut (révèle les handles cachés) — bluepy requis")
+    sweep_p.add_argument("mac")
+    sweep_p.add_argument("-r", "--range", type=parse_range, default=None,
+                         help="Plage de handles à lire (ex : 0x0001-0x00ff ; défaut : auto, au-delà de la découverte)")
+    sweep_p.add_argument("--json", action="store_true", help="Sortie JSON")
+
     shell_p = sub.add_parser("shell", help="Session interactive : une seule connexion pour plusieurs commandes")
     shell_p.add_argument("mac")
 
@@ -2588,7 +2675,7 @@ async def main(args):
     if handle is None:
         handle = getattr(args, "handle", None)
     uuid = getattr(args, "uuid", None)
-    if args.command not in ("info", "shell", "audit", "pair", "unpair", "report", "listen") and handle is None and uuid is None:
+    if args.command not in ("info", "shell", "audit", "pair", "unpair", "report", "listen", "sweep") and handle is None and uuid is None:
         print("[ERROR] Indiquez un handle (positionnel ou --hex) ou --uuid.")
         sys.exit(1)
 
@@ -2623,6 +2710,8 @@ async def main(args):
             await shell(client, args.mac, backend=args.backend)
         elif args.command == "report":
             await report(client, args, report_adv)
+        elif args.command == "sweep":
+            await sweep(client, backend=args.backend, rng=args.range, as_json=args.json)
         else:
             await run_command(client, args, handle, uuid)
 
