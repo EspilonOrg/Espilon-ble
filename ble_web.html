@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="fr">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -33,6 +33,9 @@ label{font-size:.85rem;color:var(--muted);display:inline-flex;align-items:center
 header{display:flex;align-items:center;gap:10px;padding:9px 14px;background:var(--head);
 border-bottom:1px solid var(--border);flex-wrap:wrap;flex:0 0 auto}
 header h1{font-size:1.02rem;margin:0}
+.langsel{display:inline-flex;border:1px solid var(--border);border-radius:6px;overflow:hidden}
+.langsel button{background:var(--chip);color:var(--muted);border:0;border-radius:0;padding:.18rem .5rem;font-size:.78rem}
+.langsel button.on{background:var(--accent);color:#fff}
 
 .view{flex:1 1 auto;min-height:0;display:flex;flex-direction:column}
 #scanView{padding:14px;overflow:auto}
@@ -48,7 +51,7 @@ border-radius:10px;cursor:pointer;background:var(--card)}
 .devlist.list .dev .meta:last-child{display:none}
 .devlist.list .dev .meta{display:inline;margin-top:0;margin-left:.5rem}
 
-/* device = barre + corps (tableau + journal) */
+/* device = bar + body (table + log) */
 #dbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:9px 14px;
 border-bottom:1px solid var(--border);background:var(--panel);flex:0 0 auto}
 .dbody{flex:1 1 auto;min-height:0;display:flex}
@@ -66,13 +69,13 @@ tbody tr.flash{animation:fl 1s}
 td.props{white-space:nowrap}
 .props span{display:inline-block;font-family:ui-monospace,monospace;font-weight:700;font-size:.74rem;
 min-width:1.1em;text-align:center;background:var(--chip);border-radius:4px;padding:.02em .25em;margin:0 .12em .12em 0;cursor:help}
-td.vcol{width:99%}   /* la colonne Valeur prend l'espace restant */
+td.vcol{width:99%}   /* the Value column takes the remaining space */
 .val{font-family:ui-monospace,monospace;font-size:.8rem;overflow-wrap:anywhere}
 .val .asc{color:var(--muted)}.val .ct{color:var(--muted);font-size:.72rem;white-space:nowrap}
 .hexpfx{color:var(--sub);font-weight:700}.hexv{color:var(--open)}
 .chgt{color:var(--accent);font-weight:600}
 .flasherr{animation:flr .9s}@keyframes flr{from{background:var(--danger);color:#fff}to{}}
-/* modal sweep */
+/* sweep modal */
 .modal{position:fixed;inset:0;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;z-index:50;padding:16px}
 .modalbox{background:var(--panel);border:1px solid var(--border);border-radius:12px;width:min(760px,96vw);max-height:88vh;display:flex;flex-direction:column;padding:14px}
 .modalhead{display:flex;gap:8px;align-items:center;flex-wrap:wrap;border-bottom:1px solid var(--border);padding-bottom:.5rem}
@@ -96,7 +99,7 @@ aside.journal.hid{display:none}
 .je .ts{margin-left:auto;color:var(--muted)}.je .v{word-break:break-all}.je .v .asc{color:var(--muted)}
 .placeholder{color:var(--muted);text-align:center;margin-top:12vh}
 @media(max-width:820px){.dbody{flex-direction:column}aside.journal{flex-basis:200px;border-left:0;border-top:1px solid var(--border)}}
-/* feedback clic droit */
+/* right-click feedback */
 #fbMenu,#fbPop{position:fixed;z-index:9999;background:var(--card);border:1px solid var(--border);
 border-radius:10px;box-shadow:0 10px 34px rgba(0,0,0,.45);font-size:.85rem}
 #fbMenu{min-width:230px;overflow:hidden}
@@ -114,67 +117,71 @@ border:1px solid var(--border);border-radius:7px;padding:.45rem;font:inherit}
 
 <header>
   <h1>🛰️ ble_tools</h1>
-  <span class="dot" id="connDot"></span><span id="connTxt" class="muted">déconnecté</span>
+  <span class="dot" id="connDot"></span><span id="connTxt" class="muted"></span>
   <span class="grow"></span>
   <span class="b" id="backendTag" title=""></span>
-  <span class="fbhint">clic droit = ✏️ signaler un changement</span>
+  <span class="fbhint" data-i18n="fb.hint"></span>
+  <span class="langsel" id="langSel">
+    <button data-lang="en" onclick="setLang('en')">EN</button>
+    <button data-lang="fr" onclick="setLang('fr')">FR</button>
+  </span>
   <span class="dot live" id="sseDot"></span><span class="muted" style="font-size:.8rem">live</span>
 </header>
 
 <!-- ===== SCAN ===== -->
 <section class="view" id="scanView">
   <div class="toolbar">
-    <button id="scanBtn" onclick="scan()">Scanner</button>
-    <label><input type="checkbox" id="active" checked> actif</label>
-    <label>durée <input type="number" id="timeout" value="6" min="2" max="30" style="width:3.4rem"> s</label>
-    <input type="text" id="filter" placeholder="filtrer (nom/adresse)" oninput="renderDevices()" style="min-width:190px">
-    <label><input type="checkbox" id="named" onchange="renderDevices()"> avec nom</label>
-    <button class="sec sm" id="viewToggle" onclick="toggleView()" title="basculer liste / cartes">▦ Cartes</button>
+    <button id="scanBtn" onclick="scan()" data-i18n="scan.btn"></button>
+    <label><input type="checkbox" id="active" checked> <span data-i18n="scan.active"></span></label>
+    <label><span data-i18n="scan.duration"></span> <input type="number" id="timeout" value="6" min="2" max="30" style="width:3.4rem"> <span data-i18n="scan.seconds"></span></label>
+    <input type="text" id="filter" data-i18n-ph="scan.filterPh" oninput="renderDevices()" style="min-width:190px">
+    <label><input type="checkbox" id="named" onchange="renderDevices()"> <span data-i18n="scan.named"></span></label>
+    <button class="sec sm" id="viewToggle" onclick="toggleView()" data-i18n-title="view.toggleTitle">▦ <span data-i18n="view.cards"></span></button>
     <span class="grow"></span><span id="scanMsg" class="muted"></span>
   </div>
-  <div class="devlist" id="devices"><p class="muted">Lance un scan pour voir les appareils.</p></div>
+  <div class="devlist" id="devices"><p class="muted" data-i18n="scan.prompt"></p></div>
 </section>
 
 <!-- ===== DEVICE ===== -->
 <section class="view hidden" id="deviceView">
   <div id="dbar">
-    <button class="sec sm" onclick="disconnect()">← Appareils</button>
+    <button class="sec sm" onclick="disconnect()" data-i18n="dev.back"></button>
     <code id="dAddr"></code><span class="b" id="dMtu"></span>
     <span class="grow"></span>
-    <button class="sm" onclick="readAll()">🔄 Lire tout</button>
-    <label><input type="checkbox" id="auto" onchange="toggleAuto()"> auto 5 s</label>
-    <button class="sm" onclick="subscribeAll()" title="tente chaque caractéristique, même non annoncée">📡 Tout</button>
-    <button class="sec sm" onclick="unsubAll()">désabo</button>
-    <button class="sm" onclick="openSweep()" title="énumérer les handles cachés par balayage ATT brut (bluepy)">🔍 Sweep</button>
+    <button class="sm" onclick="readAll()" data-i18n="dev.readAll"></button>
+    <label><input type="checkbox" id="auto" onchange="toggleAuto()"> <span data-i18n="dev.auto"></span></label>
+    <button class="sm" onclick="subscribeAll()" data-i18n-title="dev.subAllTitle" data-i18n="dev.subAll"></button>
+    <button class="sec sm" onclick="unsubAll()" data-i18n="dev.unsub"></button>
+    <button class="sm" onclick="openSweep()" data-i18n-title="dev.sweepTitle" data-i18n="dev.sweep"></button>
     <span style="width:1px;height:20px;background:var(--border)"></span>
-    <span class="fbhint">écriture : ascii, ou <code>0x…</code> = hex</span>
-    <label><input type="checkbox" id="gresp" checked> avec réponse</label>
-    <button class="sec sm" onclick="toggleJournal()">Journal</button>
+    <span class="fbhint" data-i18n-html="dev.writeHint"></span>
+    <label><input type="checkbox" id="gresp" checked> <span data-i18n="dev.withResp"></span></label>
+    <button class="sec sm" onclick="toggleJournal()" data-i18n="dev.journal"></button>
   </div>
   <div class="dbody">
     <div class="tablewrap">
       <table><thead><tr>
-        <th>Handle</th><th>Caractéristique</th><th>Props</th><th>Valeur (live)</th><th>Écrire</th><th>📡</th>
+        <th data-i18n="th.handle"></th><th data-i18n="th.char"></th><th data-i18n="th.props"></th><th data-i18n="th.value"></th><th data-i18n="th.write"></th><th>📡</th>
       </tr></thead><tbody id="ctbody"></tbody></table>
     </div>
     <aside class="journal" id="journal">
-      <div class="jhead"><b style="font-size:.85rem">Journal</b>
+      <div class="jhead"><b style="font-size:.85rem" data-i18n="j.title"></b>
         <span class="muted" id="jcount" style="font-size:.78rem">0</span>
-        <span class="grow"></span><button class="sec sm" onclick="clearJournal()">vider</button></div>
-      <div class="jlist" id="jlist"><div class="placeholder">Changements & notifications apparaîtront ici.</div></div>
+        <span class="grow"></span><button class="sec sm" onclick="clearJournal()" data-i18n="j.clear"></button></div>
+      <div class="jlist" id="jlist"><div class="placeholder" data-i18n="j.placeholder"></div></div>
     </aside>
   </div>
 </section>
 
-<!-- modal sweep -->
+<!-- sweep modal -->
 <div id="sweepModal" class="modal hidden">
   <div class="modalbox">
     <div class="modalhead">
-      <b>🔍 Balayage ATT — révéler les handles cachés</b>
+      <b data-i18n="sweep.title"></b>
       <span class="grow"></span>
-      <label>handles 0x<input id="swStart" value="0001" size="4" style="width:3.6em"></label>
+      <label><span data-i18n="sweep.handles"></span> 0x<input id="swStart" value="0001" size="4" style="width:3.6em"></label>
       <label>→ 0x<input id="swEnd" value="00ff" size="4" style="width:3.6em"></label>
-      <button class="sm" onclick="runSweep()">Lancer</button>
+      <button class="sm" onclick="runSweep()" data-i18n="sweep.run"></button>
       <button class="sec sm" onclick="closeSweep()">✕</button>
     </div>
     <div id="swMsg" class="muted" style="margin:.4rem 0"></div>
@@ -186,10 +193,143 @@ border:1px solid var(--border);border-radius:7px;padding:.45rem;font:inherit}
 const $=s=>document.querySelector(s);
 const esc=s=>String(s).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
 const hx=h=>'0x'+Number(h).toString(16).padStart(4,'0');
-// Texte si, une fois le padding NUL de fin retiré, tous les octets sont
-// imprimables (0x20-0x7e) ; sinon hex. Le padding 0x00 est courant en BLE.
+
+/* ===================== i18n ===================== */
+const I18N={
+  en:{
+    "conn.disconnected":"disconnected",
+    "conn.connected":"connected · {addr}",
+    "conn.connecting":"connecting…",
+    "fb.hint":"right-click = ✏️ report a change",
+    "backend.tag":"backend: {name}",
+    "backend.bluepyTitle":"bluepy: also captures UNSOLICITED notifications (flags ignored)",
+    "backend.bleakTitle":"bleak: subscribe only if notify/indicate + CCCD",
+    "scan.btn":"Scan","scan.scanning":"scan…",
+    "scan.active":"active","scan.duration":"duration","scan.seconds":"s",
+    "scan.filterPh":"filter (name/address)","scan.named":"named only",
+    "scan.prompt":"Run a scan to see devices.","scan.none":"No device.",
+    "scan.count":"{n} device(s)",
+    "view.cards":"Cards","view.list":"List","view.toggleTitle":"toggle list / cards",
+    "dev.unknown":"<unknown>",
+    "badge.connectable":"connectable","badge.nonconnectable":"non-connectable",
+    "badge.discoverable":"discoverable","badge.flags":"flags ✓","badge.maybe":"connectable?",
+    "dev.back":"← Devices","dev.readAll":"🔄 Read all","dev.auto":"auto 5 s",
+    "dev.subAll":"📡 All","dev.subAllTitle":"try every characteristic, even unadvertised",
+    "dev.unsub":"unsub","dev.sweep":"🔍 Sweep",
+    "dev.sweepTitle":"enumerate hidden handles via a raw ATT sweep (bluepy)",
+    "dev.writeHint":"write: ascii, or <code>0x…</code> = hex","dev.withResp":"with response",
+    "dev.journal":"Log",
+    "th.handle":"Handle","th.char":"Characteristic","th.props":"Props","th.value":"Value (live)","th.write":"Write",
+    "j.title":"Log","j.clear":"clear","j.placeholder":"Changes & notifications will appear here.",
+    "val.empty":"(empty)","val.notReadable":"not readable",
+    "rec.changed":"↯ changed {time}","rec.readUnchanged":"read {time} · unchanged",
+    "write.ph":"ascii or 0x…","write.btn":"Wr","write.ok":"✓ wrote {n} B ({fmt})",
+    "btn.readTitle":"read",
+    "sub.refused":"subscription refused","sub.noNotify":"no notifications on this characteristic",
+    "sub.notPermitted":"subscription not permitted","sub.unsubscribed":"unsubscribed",
+    "sub.unsolicited":"📡 unsolicited listen (bluepy)","sub.subscribed":"📡 subscribed",
+    "sub.titleUnsolicited":"unsolicited listen via bluepy (click = stop)","sub.titleSubscribed":"subscribed (click = stop)",
+    "sub.count":"{n} subscribed",
+    "sweep.title":"🔍 ATT sweep — reveal hidden handles","sweep.handles":"handles",
+    "sweep.run":"Run","sweep.running":"sweeping… (this may take a few seconds)",
+    "sweep.hint":"reads every handle in the range with raw ATT; reveals those outside GATT discovery.",
+    "sweep.needBluepy":"The sweep requires the bluepy backend. Relaunch: <code>sudo python3 ble_web.py --backend bluepy</code>",
+    "sweep.summary":"{n} attribute(s), of which <b class=\"hidtag\">{k} hidden</b> (outside GATT discovery) · 0x{s}→0x{e}",
+    "sweep.thHandle":"Handle","sweep.thState":"State","sweep.thDetail":"Detail","sweep.thValue":"Value","sweep.thDisc":"Discovery",
+    "sweep.hidden":"⚠️ HIDDEN","sweep.shown":"discovered",
+    "state.readable":"readable","state.protected":"protected",
+    "fb.describe":"📝 Describe a change here","fb.copyId":"📋 Copy the block identity","fb.cancel":"✕ Cancel",
+    "fb.copied":"identity copied ✓","fb.copyFail":"copy refused",
+    "fb.popTitle":"✏️ Change this block","fb.wishPh":"e.g. enlarge this button, rename to …, move to the top, change the color…",
+    "fb.copyClaude":"📋 Copy for Claude","fb.close":"Close",
+    "fb.copiedClaude":"copied ✓ — paste it to Claude","fb.unspecified":"(to be specified)",
+    "fb.iElement":"Element","fb.iSelector":"Selector","fb.iAction":"Action (onclick)","fb.iText":"Current text","fb.iPlaceholder":"Placeholder","fb.iWish":"Request",
+  },
+  fr:{
+    "conn.disconnected":"déconnecté",
+    "conn.connected":"connecté · {addr}",
+    "conn.connecting":"connexion…",
+    "fb.hint":"clic droit = ✏️ signaler un changement",
+    "backend.tag":"backend : {name}",
+    "backend.bluepyTitle":"bluepy : capte aussi les notifications NON SOLLICITÉES (flags ignorés)",
+    "backend.bleakTitle":"bleak : abonnement seulement si notify/indicate + CCCD",
+    "scan.btn":"Scanner","scan.scanning":"scan…",
+    "scan.active":"actif","scan.duration":"durée","scan.seconds":"s",
+    "scan.filterPh":"filtrer (nom/adresse)","scan.named":"avec nom",
+    "scan.prompt":"Lance un scan pour voir les appareils.","scan.none":"Aucun appareil.",
+    "scan.count":"{n} appareil(s)",
+    "view.cards":"Cartes","view.list":"Liste","view.toggleTitle":"basculer liste / cartes",
+    "dev.unknown":"<inconnu>",
+    "badge.connectable":"connectable","badge.nonconnectable":"non-connectable",
+    "badge.discoverable":"découvrable","badge.flags":"flags ✓","badge.maybe":"connectable ?",
+    "dev.back":"← Appareils","dev.readAll":"🔄 Lire tout","dev.auto":"auto 5 s",
+    "dev.subAll":"📡 Tout","dev.subAllTitle":"tente chaque caractéristique, même non annoncée",
+    "dev.unsub":"désabo","dev.sweep":"🔍 Sweep",
+    "dev.sweepTitle":"énumérer les handles cachés par balayage ATT brut (bluepy)",
+    "dev.writeHint":"écriture : ascii, ou <code>0x…</code> = hex","dev.withResp":"avec réponse",
+    "dev.journal":"Journal",
+    "th.handle":"Handle","th.char":"Caractéristique","th.props":"Props","th.value":"Valeur (live)","th.write":"Écrire",
+    "j.title":"Journal","j.clear":"vider","j.placeholder":"Changements & notifications apparaîtront ici.",
+    "val.empty":"(vide)","val.notReadable":"non lisible",
+    "rec.changed":"↯ changé {time}","rec.readUnchanged":"lu {time} · inchangé",
+    "write.ph":"ascii ou 0x…","write.btn":"Écr","write.ok":"✓ écrit {n} o ({fmt})",
+    "btn.readTitle":"lire",
+    "sub.refused":"abonnement refusé","sub.noNotify":"pas de notifications sur cette caractéristique",
+    "sub.notPermitted":"abonnement non permis","sub.unsubscribed":"désabonné",
+    "sub.unsolicited":"📡 écoute non sollicitée (bluepy)","sub.subscribed":"📡 abonné",
+    "sub.titleUnsolicited":"écoute non sollicitée via bluepy (clic = stop)","sub.titleSubscribed":"abonné (clic = stop)",
+    "sub.count":"{n} abonnées",
+    "sweep.title":"🔍 Balayage ATT — révéler les handles cachés","sweep.handles":"handles",
+    "sweep.run":"Lancer","sweep.running":"balayage en cours… (ça peut prendre quelques secondes)",
+    "sweep.hint":"lis tous les handles de la plage en ATT brut ; révèle ceux hors découverte GATT.",
+    "sweep.needBluepy":"Le balayage exige le backend bluepy. Relance : <code>sudo python3 ble_web.py --backend bluepy</code>",
+    "sweep.summary":"{n} attribut(s), dont <b class=\"hidtag\">{k} caché(s)</b> (hors découverte GATT) · 0x{s}→0x{e}",
+    "sweep.thHandle":"Handle","sweep.thState":"État","sweep.thDetail":"Détail","sweep.thValue":"Valeur","sweep.thDisc":"Découverte",
+    "sweep.hidden":"⚠️ CACHÉ","sweep.shown":"découvert",
+    "state.readable":"lisible","state.protected":"protégé",
+    "fb.describe":"📝 Décrire un changement ici","fb.copyId":"📋 Copier l'identité du bloc","fb.cancel":"✕ Annuler",
+    "fb.copied":"identité copiée ✓","fb.copyFail":"copie refusée",
+    "fb.popTitle":"✏️ Changer ce bloc","fb.wishPh":"Ex : agrandir ce bouton, renommer en …, déplacer en haut, changer la couleur…",
+    "fb.copyClaude":"📋 Copier pour Claude","fb.close":"Fermer",
+    "fb.copiedClaude":"copié ✓ — colle-le à Claude","fb.unspecified":"(à préciser)",
+    "fb.iElement":"Élément","fb.iSelector":"Sélecteur","fb.iAction":"Action (onclick)","fb.iText":"Texte actuel","fb.iPlaceholder":"Placeholder","fb.iWish":"Demande",
+  },
+};
+function lsGet(k){try{return localStorage.getItem(k);}catch(e){return null;}}
+function lsSet(k,v){try{localStorage.setItem(k,v);}catch(e){}}
+let LANG=(lsGet('ble_lang')||(navigator.language||'en').slice(0,2).toLowerCase());
+if(!I18N[LANG])LANG='en';
+function t(key,params){
+  let s=(I18N[LANG]&&I18N[LANG][key])!=null?I18N[LANG][key]:(I18N.en[key]!=null?I18N.en[key]:key);
+  if(params)s=s.replace(/{(\w+)}/g,(m,k)=>params[k]!=null?params[k]:m);
+  return s;
+}
+function applyI18n(){
+  document.documentElement.lang=LANG;
+  document.querySelectorAll('[data-i18n]').forEach(el=>{el.textContent=t(el.dataset.i18n);});
+  document.querySelectorAll('[data-i18n-html]').forEach(el=>{el.innerHTML=t(el.dataset.i18nHtml);});
+  document.querySelectorAll('[data-i18n-ph]').forEach(el=>{el.placeholder=t(el.dataset.i18nPh);});
+  document.querySelectorAll('[data-i18n-title]').forEach(el=>{el.title=t(el.dataset.i18nTitle);});
+  document.querySelectorAll('#langSel button').forEach(b=>b.classList.toggle('on',b.dataset.lang===LANG));
+}
+function setLang(l){
+  if(!I18N[l])return;
+  LANG=l;lsSet('ble_lang',l);
+  applyI18n();refreshDynamic();
+}
+function refreshDynamic(){
+  // repaint everything that is rendered with t() at build time
+  if($('#viewToggle'))$('#viewToggle').innerHTML=(viewMode==='card'?'▦ ':'☰ ')+esc(viewMode==='card'?t('view.cards'):t('view.list'));
+  setConn(connState.on,connState.addr);
+  applyBackendTag();
+  renderDevices();
+  if(!$('#deviceView').classList.contains('hidden')){renderTable();repaintValues();applySubClasses();}
+}
+
+/* Text if, once trailing NUL padding is stripped, every byte is printable
+   (0x20-0x7e); otherwise hex. 0x00 padding is common in BLE. */
 function printableText(hex){
-  const h=(hex||'').replace(/(00)+$/,'');       // retire le padding NUL final
+  const h=(hex||'').replace(/(00)+$/,'');       // strip trailing NUL padding
   if(!h)return null;
   let s='';
   for(let i=0;i<h.length;i+=2){const b=parseInt(h.substr(i,2),16);
@@ -197,24 +337,24 @@ function printableText(hex){
   return s;
 }
 function fmtVal(hex,ascii){
-  if(hex==='')return '<span class="muted">(vide)</span>';
-  const t=printableText(hex);
-  return t!==null?esc(t):`<span class="hexpfx">0x</span><span class="hexv">${esc(hex)}</span>`;
+  if(hex==='')return '<span class="muted">'+esc(t('val.empty'))+'</span>';
+  const v=printableText(hex);
+  return v!==null?esc(v):`<span class="hexpfx">0x</span><span class="hexv">${esc(hex)}</span>`;
 }
-// Explication (+ angle pentest) de chaque propriété GATT, pour les tooltips.
+// Explanation (+ pentest angle) of each GATT property, for the tooltips.
 const PROP_HELP={
-  "read":"Lecture : on peut lire la valeur. Pentest : fuite d'info possible — une donnée sensible devrait-elle être lisible sans appairage ?",
-  "write":"Écriture avec réponse : on écrit et l'appareil confirme (ACK). Pentest : modifier un état, injecter des commandes, fuzzer les valeurs.",
-  "write-without-response":"Écriture sans réponse : plus rapide, aucun accusé. Pentest : spam/fuzz rapide (mais pas de retour d'erreur).",
-  "notify":"Notification : l'appareil pousse la valeur quand elle change, sans accusé. On s'y abonne via le CCCD (0x2902).",
-  "indicate":"Indication : comme notify, mais avec accusé de réception (plus fiable, plus lent).",
-  "broadcast":"Diffusion : la valeur peut être mise dans l'advertising (broadcast). Pentest : fuite passive, lisible sans même se connecter.",
-  "authenticated-signed-writes":"Écriture signée : authentifiée par une signature, sans chiffrer le lien (sécurité intermédiaire).",
-  "extended-properties":"Propriétés étendues : signale le descripteur Extended Properties (reliable-write / writable-auxiliaries).",
-  "reliable-write":"Écriture fiable : préparée en file puis validée d'un coup (atomique, pour les longues valeurs).",
-  "writable-auxiliaries":"Descripteurs inscriptibles : la User Description (0x2901) est modifiable."
+  "read":"Read: the value can be read. Pentest: possible info leak — should sensitive data be readable without pairing?",
+  "write":"Write with response: you write and the device confirms (ACK). Pentest: change state, inject commands, fuzz values.",
+  "write-without-response":"Write without response: faster, no acknowledgement. Pentest: fast spam/fuzz (but no error feedback).",
+  "notify":"Notify: the device pushes the value when it changes, without acknowledgement. Subscribe via the CCCD (0x2902).",
+  "indicate":"Indicate: like notify, but with acknowledgement (more reliable, slower).",
+  "broadcast":"Broadcast: the value may be placed in the advertising (broadcast). Pentest: passive leak, readable without even connecting.",
+  "authenticated-signed-writes":"Signed write: authenticated by a signature, without encrypting the link (intermediate security).",
+  "extended-properties":"Extended properties: signals the Extended Properties descriptor (reliable-write / writable-auxiliaries).",
+  "reliable-write":"Reliable write: queued then committed at once (atomic, for long values).",
+  "writable-auxiliaries":"Writable descriptors: the User Description (0x2901) can be modified."
 };
-// Abréviations compactes (ordre canonique) ; le mot complet est dans le tooltip.
+// Compact abbreviations (canonical order); the full word is in the tooltip.
 const PROP_ABBR={"read":"R","write":"W","write-without-response":"w","notify":"N",
   "indicate":"I","broadcast":"B","authenticated-signed-writes":"S",
   "extended-properties":"X","reliable-write":"r","writable-auxiliaries":"a"};
@@ -234,24 +374,24 @@ async function api(p,b){const r=await fetch(p,{method:'POST',headers:{'Content-T
 
 /* ---- SCAN ---- */
 async function scan(){
-  const btn=$('#scanBtn');btn.disabled=true;$('#scanMsg').textContent='scan…';
+  const btn=$('#scanBtn');btn.disabled=true;$('#scanMsg').textContent=t('scan.scanning');
   const res=await api('/api/scan',{active:$('#active').checked,timeout:+$('#timeout').value});
   btn.disabled=false;
   if(!res.ok){$('#scanMsg').innerHTML='<span class=err>'+esc(res.error)+'</span>';return;}
-  devices=res.devices;$('#scanMsg').textContent=devices.length+' appareil(s)';renderDevices();
+  devices=res.devices;$('#scanMsg').textContent=t('scan.count',{n:devices.length});renderDevices();
 }
 function connBadge(d){
-  if(d.connectable===true)return '<span class="b ok">connectable</span>';
-  if(d.connectable===false)return '<span class="b no">non-connectable</span>';
+  if(d.connectable===true)return '<span class="b ok">'+esc(t('badge.connectable'))+'</span>';
+  if(d.connectable===false)return '<span class="b no">'+esc(t('badge.nonconnectable'))+'</span>';
   const f=d.flags||[];
-  if(f.some(x=>/discoverable/i.test(x)))return '<span class="b" title="'+esc(f.join(', '))+'">découvrable</span>';
-  if(f.length)return '<span class="b" title="'+esc(f.join(', '))+'">flags ✓</span>';
-  return '<span class="b">connectable ?</span>';
+  if(f.some(x=>/discoverable/i.test(x)))return '<span class="b" title="'+esc(f.join(', '))+'">'+esc(t('badge.discoverable'))+'</span>';
+  if(f.length)return '<span class="b" title="'+esc(f.join(', '))+'">'+esc(t('badge.flags'))+'</span>';
+  return '<span class="b">'+esc(t('badge.maybe'))+'</span>';
 }
-let viewMode='card';           // 'card' = cartes complètes, 'list' = liste compacte
+let viewMode='card';           // 'card' = full cards, 'list' = compact list
 function toggleView(){
   viewMode=viewMode==='card'?'list':'card';
-  $('#viewToggle').textContent=viewMode==='card'?'▦ Cartes':'☰ Liste';
+  $('#viewToggle').innerHTML=(viewMode==='card'?'▦ ':'☰ ')+esc(viewMode==='card'?t('view.cards'):t('view.list'));
   renderDevices();
 }
 function renderDevices(){
@@ -265,17 +405,17 @@ function renderDevices(){
   box.innerHTML=list.map(d=>`
     <div class="dev" onclick='connect(${JSON.stringify(d.address)})'>
       <div style="min-width:0">
-        <div class="nm">${esc(d.name||'<inconnu>')}</div>
+        <div class="nm">${esc(d.name||t('dev.unknown'))}</div>
         <div class="meta"><code>${esc(d.address)}</code> · ${esc(d.addr_type_raw||'?')}</div>
         <div class="meta">${connBadge(d)}</div>
       </div>
       <div class="rssi">${d.rssi!=null?d.rssi+' dBm':''}</div>
-    </div>`).join('')||'<p class="muted">Aucun appareil.</p>';
+    </div>`).join('')||'<p class="muted">'+esc(t('scan.none'))+'</p>';
 }
 
 /* ---- CONNECT / VIEWS ---- */
 async function connect(address){
-  $('#scanMsg').textContent='connexion…';
+  $('#scanMsg').textContent=t('conn.connecting');
   const res=await api('/api/connect',{address});
   if(!res.ok){$('#scanMsg').innerHTML='<span class=err>'+esc(res.error)+'</span>';return;}
   $('#scanMsg').textContent='';openDevice(res);
@@ -285,20 +425,22 @@ function openDevice(res){
   for(const k in latest)delete latest[k];
   for(const svc of res.gatt.services)for(const ch of svc.characteristics){
     ch.service=svc.name;chars.push(ch);charByH[ch.handle]=ch;charByH[ch.value_handle]=ch;}
-  chars.sort((a,b)=>a.handle-b.handle);   // handles dans l'ordre croissant
+  chars.sort((a,b)=>a.handle-b.handle);   // handles in ascending order
   $('#dAddr').textContent=res.address;$('#dMtu').textContent='MTU '+(res.mtu||'?');
   setConn(true,res.address);
   $('#scanView').classList.add('hidden');$('#deviceView').classList.remove('hidden');
-  renderTable();readAll();            // lecture initiale = scan GATT
+  renderTable();readAll();            // initial read = GATT scan
 }
 async function disconnect(){stopAuto();await api('/api/disconnect',{});
   $('#deviceView').classList.add('hidden');$('#scanView').classList.remove('hidden');setConn(false);}
-function setConn(on,addr){$('#connDot').classList.toggle('on',!!on);
-  $('#connTxt').textContent=on?('connecté · '+addr):'déconnecté';}
+let connState={on:false,addr:null};
+function setConn(on,addr){connState={on:!!on,addr:addr||connState.addr};
+  $('#connDot').classList.toggle('on',!!on);
+  $('#connTxt').textContent=on?t('conn.connected',{addr:connState.addr}):t('conn.disconnected');}
 
-/* ---- TABLE GLOBALE ---- */
+/* ---- MAIN TABLE ---- */
 function renderTable(){
-  let svc=null,html='';
+  let html='';
   for(const ch of chars){
     const h=ch.handle;const canW=(ch.properties||[]).some(p=>/write/.test(p));
     const canR=(ch.properties||[]).includes('read');
@@ -307,33 +449,37 @@ function renderTable(){
       <td class="hnd">${hx(h)}</td>
       <td><div class="cnm">${esc(ch.name)}</div><div class="csvc">${esc(ch.service||'')}</div></td>
       <td class="props">${props}</td>
-      <td class="vcol"><div class="val"><span id="v-${h}">${canR?'<span class="muted">…</span>':'<span class="muted">non lisible</span>'}</span>
+      <td class="vcol"><div class="val"><span id="v-${h}">${canR?'<span class="muted">…</span>':'<span class="muted">'+esc(t('val.notReadable'))+'</span>'}</span>
           <span class="ct" id="ct-${h}"></span></div></td>
-      <td>${canW?`<div class="wcell"><input type="text" id="w-${h}" placeholder="ascii ou 0x…"
+      <td>${canW?`<div class="wcell"><input type="text" id="w-${h}" placeholder="${esc(t('write.ph'))}"
             onkeydown="if(event.key==='Enter')writeChar(${h})">
-          <button class="sm" onclick="writeChar(${h})">Écr</button></div>`:'<span class="muted">—</span>'}</td>
+          <button class="sm" onclick="writeChar(${h})">${esc(t('write.btn'))}</button></div>`:'<span class="muted">—</span>'}</td>
       <td><button class="iconbtn sm" id="s-${h}" onclick="toggleSub(${h})">📡</button>
-          ${canR?`<button class="iconbtn sm" onclick="readChar(${h})" title="lire">↻</button>`:''}</td>
+          ${canR?`<button class="iconbtn sm" onclick="readChar(${h})" title="${esc(t('btn.readTitle'))}">↻</button>`:''}</td>
     </tr>`;
   }
   $('#ctbody').innerHTML=html;applySubClasses();
 }
+// Repaint live values from `latest` (used after a language switch).
+function repaintValues(){
+  for(const h in latest){const v=$('#v-'+h);if(v)v.innerHTML=fmtVal(latest[h].hex,latest[h].ascii);}
+}
 
-/* ---- LECTURES / CHANGEMENTS ---- */
+/* ---- READS / CHANGES ---- */
 function record(h,hex,ascii,kind,manual){
-  // Notification -> uniquement dans le journal (ne touche pas la valeur du tableau).
+  // Notification -> log only (does not touch the table value).
   if(kind==='notif'){journal(h,hex,ascii,'notif');return;}
-  // Lecture -> met à jour la valeur live du tableau. On ne journalise QUE les
-  // vrais changements : la 1re lecture (pas de valeur avant) remplit juste la table.
+  // Read -> updates the table's live value. We log ONLY real changes: the first
+  // read (no prior value) just fills the table.
   const prev=latest[h], chg=prev&&prev.hex!==hex;
   latest[h]={hex,ascii};
   const v=$('#v-'+h), ct=$('#ct-'+h);
   if(v)v.innerHTML=fmtVal(hex,ascii);
-  if(chg){if(ct)ct.innerHTML='<span class="chgt">↯ changé '+new Date().toLocaleTimeString()+'</span>';
+  if(chg){if(ct)ct.innerHTML='<span class="chgt">'+esc(t('rec.changed',{time:new Date().toLocaleTimeString()}))+'</span>';
     const tr=$('#tr-'+h);if(tr){tr.classList.remove('flash');void tr.offsetWidth;tr.classList.add('flash');}
-    journal(h,hex,ascii,'changé');}
-  else if(manual){           // relecture manuelle (↻) inchangée : confirmer que ça a lu
-    if(ct)ct.innerHTML='<span class="muted">lu '+new Date().toLocaleTimeString()+' · inchangé</span>';
+    journal(h,hex,ascii,'changed');}
+  else if(manual){           // manual re-read (↻) unchanged: confirm it read
+    if(ct)ct.innerHTML='<span class="muted">'+esc(t('rec.readUnchanged',{time:new Date().toLocaleTimeString()}))+'</span>';
     if(v){v.classList.remove('flash');void v.offsetWidth;v.classList.add('flash');}}
 }
 function readErr(h,msg){const v=$('#v-'+h);if(v)v.innerHTML='<span class="err">'+esc(msg)+'</span>';}
@@ -344,9 +490,9 @@ async function readAll(){
 }
 async function writeChar(h){
   let val=$('#w-'+h).value, fmt='ascii';
-  if(/^0x/i.test(val)){fmt='hex';val=val.slice(2);}   // préfixe 0x -> hex, sinon ascii
+  if(/^0x/i.test(val)){fmt='hex';val=val.slice(2);}   // 0x prefix -> hex, otherwise ascii
   const r=await api('/api/write',{handle:h,data:val,format:fmt,response:$('#gresp').checked});
-  const ct=$('#ct-'+h);if(ct)ct.innerHTML=r.ok?`<span class="muted">✓ écrit ${r.wrote} o (${fmt})</span>`:'<span class="err">'+esc(r.error)+'</span>';
+  const ct=$('#ct-'+h);if(ct)ct.innerHTML=r.ok?`<span class="muted">${esc(t('write.ok',{n:r.wrote,fmt}))}</span>`:'<span class="err">'+esc(r.error)+'</span>';
 }
 
 /* ---- AUTO 5s ---- */
@@ -355,25 +501,25 @@ function startAuto(){stopAuto();readAll();autoTimer=setInterval(readAll,5000);}
 function stopAuto(){if(autoTimer){clearInterval(autoTimer);autoTimer=null;}if($('#auto'))$('#auto').checked=false;}
 
 /* ---- SUBSCRIBE ---- */
-function subErrMsg(e){if(!e)return 'abonnement refusé';
-  if(/NotSupported|not supported/i.test(e))return 'pas de notifications sur cette caractéristique';
-  if(/NotPermitted|not permitted/i.test(e))return 'abonnement non permis';
+function subErrMsg(e){if(!e)return t('sub.refused');
+  if(/NotSupported|not supported/i.test(e))return t('sub.noNotify');
+  if(/NotPermitted|not permitted/i.test(e))return t('sub.notPermitted');
   return e;}
 async function toggleSub(h){
   const ct=$('#ct-'+h), b=$('#s-'+h);
   if(subscribed.has(h)){updSubs(await api('/api/unsubscribe',{handles:[h]}));
-    if(ct)ct.innerHTML='<span class="muted">désabonné</span>';return;}
+    if(ct)ct.innerHTML='<span class="muted">'+esc(t('sub.unsubscribed'))+'</span>';return;}
   const r=await api('/api/subscribe',{handles:[h]});updSubs(r);
   const res=(r.results||[]).find(x=>x.handle===h);
   if(res&&res.ok){const uns=res.mode==='unsolicited';
-    if(ct)ct.innerHTML='<span class="muted">'+(uns?'📡 écoute non sollicitée (bluepy)':'📡 abonné')+'</span>';
-    if(b)b.title=uns?'écoute non sollicitée via bluepy (clic = stop)':'abonné (clic = stop)';}
+    if(ct)ct.innerHTML='<span class="muted">'+esc(uns?t('sub.unsolicited'):t('sub.subscribed'))+'</span>';
+    if(b)b.title=uns?t('sub.titleUnsolicited'):t('sub.titleSubscribed');}
   else{const m=subErrMsg(res&&res.error);
     if(ct)ct.innerHTML='<span class="err">✗ '+esc(m)+'</span>';
     if(b){b.title=m;b.classList.remove('flasherr');void b.offsetWidth;b.classList.add('flasherr');}}
 }
 async function subscribeAll(){const r=await api('/api/subscribe',{all:true});updSubs(r);
-  if(r.results){const ok=r.results.filter(x=>x.ok).length;$('#dMtu').textContent=$('#dMtu').textContent.replace(/ · .*/,'')+' · '+ok+' abonnées';}}
+  if(r.results){const ok=r.results.filter(x=>x.ok).length;$('#dMtu').textContent=$('#dMtu').textContent.replace(/ · .*/,'')+' · '+t('sub.count',{n:ok});}}
 async function unsubAll(){updSubs(await api('/api/unsubscribe',{all:true}));}
 function updSubs(r){if(!r||!r.ok)return;subscribed=new Set(r.subscribed||[]);applySubClasses();}
 function applySubClasses(){for(const ch of chars){const tr=$('#tr-'+ch.handle),b=$('#s-'+ch.handle);
@@ -384,34 +530,36 @@ function journal(h,hex,ascii,tag){
   if(jN===0)$('#jlist').innerHTML='';jN++;$('#jcount').textContent=jN;
   const div=document.createElement('div');div.className='je';
   div.innerHTML=`<div class="top"><span class="h">${hx(h)}</span>
-    <span class="tag ${tag==='notif'?'notif':''}">${tag}</span>
+    <span class="tag ${tag==='notif'?'notif':''}">${esc(tag)}</span>
     <span class="ts">${new Date().toLocaleTimeString()}</span></div>
     <div class="v">${fmtVal(hex,ascii)}</div>`;
   $('#jlist').prepend(div);
 }
-function clearJournal(){jN=0;$('#jcount').textContent='0';$('#jlist').innerHTML='<div class="placeholder">Changements & notifications apparaîtront ici.</div>';}
+function clearJournal(){jN=0;$('#jcount').textContent='0';$('#jlist').innerHTML='<div class="placeholder">'+esc(t('j.placeholder'))+'</div>';}
 function toggleJournal(){$('#journal').classList.toggle('hid');}
 
-/* ---- SWEEP (énumération handles cachés) ---- */
-const ETAT_CLS={"lisible":"etat-ok","protégé":"etat-warn"};
+/* ---- SWEEP (hidden handle enumeration) ---- */
+const STATE_CLS={"readable":"etat-ok","protected":"etat-warn"};
+function stateLabel(s){const k='state.'+s;const v=t(k);return v===k?s:v;}
 function openSweep(){$('#sweepModal').classList.remove('hidden');
-  $('#swMsg').innerHTML=BACKEND==='bluepy'?'<span class="muted">lis tous les handles de la plage en ATT brut ; révèle ceux hors découverte GATT.</span>'
-    :'<span class="err">Le balayage exige le backend bluepy. Relance : <code>sudo python3 ble_web.py --backend bluepy</code></span>';}
+  $('#swMsg').innerHTML=BACKEND==='bluepy'?'<span class="muted">'+esc(t('sweep.hint'))+'</span>'
+    :'<span class="err">'+t('sweep.needBluepy')+'</span>';}
 function closeSweep(){$('#sweepModal').classList.add('hidden');}
 async function runSweep(){
   const start=parseInt($('#swStart').value,16)||1, end=parseInt($('#swEnd').value,16)||0xff;
-  $('#swMsg').textContent='balayage en cours… (ça peut prendre quelques secondes)';$('#swResults').innerHTML='';
+  $('#swMsg').textContent=t('sweep.running');$('#swResults').innerHTML='';
   const r=await api('/api/sweep',{start,end});
   if(!r.ok){$('#swMsg').innerHTML='<span class="err">'+esc(r.error)+'</span>';return;}
-  const caches=r.results.filter(x=>x.hidden).length;
-  $('#swMsg').innerHTML=`${r.results.length} attribut(s), dont <b class="hidtag">${caches} caché(s)</b> (hors découverte GATT) · 0x${start.toString(16).padStart(4,'0')}→0x${end.toString(16).padStart(4,'0')}`;
-  $('#swResults').innerHTML='<table><thead><tr><th>Handle</th><th>État</th><th>Détail</th><th>Valeur</th><th>Découverte</th></tr></thead><tbody>'+
+  const hidden=r.results.filter(x=>x.hidden).length;
+  $('#swMsg').innerHTML=t('sweep.summary',{n:r.results.length,k:hidden,
+    s:start.toString(16).padStart(4,'0'),e:end.toString(16).padStart(4,'0')});
+  $('#swResults').innerHTML='<table><thead><tr><th>'+esc(t('sweep.thHandle'))+'</th><th>'+esc(t('sweep.thState'))+'</th><th>'+esc(t('sweep.thDetail'))+'</th><th>'+esc(t('sweep.thValue'))+'</th><th>'+esc(t('sweep.thDisc'))+'</th></tr></thead><tbody>'+
     r.results.map(x=>`<tr class="${x.hidden?'hid':''}">
       <td><code>${hx(x.handle)}</code></td>
-      <td class="${ETAT_CLS[x.etat]||'muted'}">${esc(x.etat)}</td>
+      <td class="${STATE_CLS[x.state]||'muted'}">${esc(stateLabel(x.state))}</td>
       <td class="muted">${esc(x.detail||'')}</td>
       <td>${x.hex!==undefined?fmtVal(x.hex,x.ascii):'<span class="muted">—</span>'}</td>
-      <td>${x.hidden?'<span class="hidtag">⚠️ CACHÉ</span>':'<span class="muted">découvert</span>'}</td></tr>`).join('')+
+      <td>${x.hidden?'<span class="hidtag">'+esc(t('sweep.hidden'))+'</span>':'<span class="muted">'+esc(t('sweep.shown'))+'</span>'}</td></tr>`).join('')+
     '</tbody></table>';
 }
 
@@ -424,14 +572,14 @@ function startSSE(){const es=new EventSource('/api/events');
       stopAuto();$('#deviceView').classList.add('hidden');$('#scanView').classList.remove('hidden');setConn(false);}};
 }
 let BACKEND='bleak';
-(async()=>{startSSE();const st=await api('/api/status',{});
-  BACKEND=st.backend||'bleak';
-  const bt=$('#backendTag');bt.textContent='backend : '+BACKEND;
-  bt.title=st.unsolicited?'bluepy : capte aussi les notifications NON SOLLICITÉES (flags ignorés)':'bleak : abonnement seulement si notify/indicate + CCCD';
-  if(st.unsolicited)bt.style.color='var(--sub)';
+function applyBackendTag(){const bt=$('#backendTag');bt.textContent=t('backend.tag',{name:BACKEND});
+  bt.title=BACKEND==='bluepy'?t('backend.bluepyTitle'):t('backend.bleakTitle');
+  bt.style.color=BACKEND==='bluepy'?'var(--sub)':'';}
+(async()=>{applyI18n();setConn(false);startSSE();const st=await api('/api/status',{});
+  BACKEND=st.backend||'bleak';applyBackendTag();
   if(st.connected){const res=await api('/api/connect',{address:st.address});if(res.ok)openDevice(res);}})();
 
-/* ===== Feedback : clic droit sur un élément pour décrire un changement ===== */
+/* ===== Feedback: right-click an element to describe a change ===== */
 (function(){
   let menu,pop,target,hl;
   function path(el){const p=[];let n=el;
@@ -450,14 +598,14 @@ let BACKEND='bleak';
     return {label,path:path(el),txt,oc,ph,tag};}
   function instruction(d,wish){
     return `[Feedback UI ble_web]\n`+
-      `Élément : ${d.label}\n`+
-      `Sélecteur : ${d.path}\n`+
-      (d.oc?`Action (onclick) : ${d.oc}\n`:'')+
-      (d.txt?`Texte actuel : "${d.txt}"\n`:'')+
-      (d.ph?`Placeholder : "${d.ph}"\n`:'')+
-      `Demande : ${wish||'(à préciser)'}`;}
-  async function copy(t){try{await navigator.clipboard.writeText(t);return true;}
-    catch(e){const ta=document.createElement('textarea');ta.value=t;document.body.appendChild(ta);
+      `${t('fb.iElement')}: ${d.label}\n`+
+      `${t('fb.iSelector')}: ${d.path}\n`+
+      (d.oc?`${t('fb.iAction')}: ${d.oc}\n`:'')+
+      (d.txt?`${t('fb.iText')}: "${d.txt}"\n`:'')+
+      (d.ph?`${t('fb.iPlaceholder')}: "${d.ph}"\n`:'')+
+      `${t('fb.iWish')}: ${wish||t('fb.unspecified')}`;}
+  async function copy(x){try{await navigator.clipboard.writeText(x);return true;}
+    catch(e){const ta=document.createElement('textarea');ta.value=x;document.body.appendChild(ta);
       ta.select();let ok=false;try{ok=document.execCommand('copy');}catch(_){}ta.remove();return ok;}}
   function clearHl(){if(hl){hl.classList.remove('fb-hl');hl=null;}}
   function close(){if(menu)menu.remove();if(pop)pop.remove();menu=pop=null;clearHl();}
@@ -469,30 +617,30 @@ let BACKEND='bleak';
     const d=describe(el);
     menu=document.createElement('div');menu.id='fbMenu';
     menu.innerHTML=`<div class="lbl">${escHtml(d.label)}<br><span style="opacity:.7">${escHtml(d.path)}</span></div>
-      <div class="it" data-a="desc">📝 Décrire un changement ici</div>
-      <div class="it" data-a="copy">📋 Copier l'identité du bloc</div>
-      <div class="it" data-a="cancel">✕ Annuler</div>`;
+      <div class="it" data-a="desc">${esc(t('fb.describe'))}</div>
+      <div class="it" data-a="copy">${esc(t('fb.copyId'))}</div>
+      <div class="it" data-a="cancel">${esc(t('fb.cancel'))}</div>`;
     document.body.appendChild(menu);place(menu,x,y);
     menu.onclick=async ev=>{const a=ev.target.closest('.it')?.dataset.a;
       if(a==='cancel'){close();}
-      else if(a==='copy'){const ok=await copy(instruction(d,''));flash(menu,ok?'identité copiée ✓':'copie refusée');setTimeout(close,700);}
+      else if(a==='copy'){const ok=await copy(instruction(d,''));flash(menu,ok?t('fb.copied'):t('fb.copyFail'));setTimeout(close,700);}
       else if(a==='desc'){openPop(d,x,y);}};
   }
   function openPop(d,x,y){
     if(menu){menu.remove();menu=null;}
     pop=document.createElement('div');pop.id='fbPop';
-    pop.innerHTML=`<h4>✏️ Changer ce bloc</h4>
+    pop.innerHTML=`<h4>${esc(t('fb.popTitle'))}</h4>
       <div class="fbhint" style="margin-bottom:.4rem">${escHtml(d.label)}</div>
-      <textarea id="fbWish" placeholder="Ex : agrandir ce bouton, renommer en …, déplacer en haut, changer la couleur…"></textarea>
+      <textarea id="fbWish" placeholder="${esc(t('fb.wishPh'))}"></textarea>
       <div class="row" style="margin-top:.5rem">
-        <button class="sm" id="fbCopy">📋 Copier pour Claude</button>
-        <button class="sec sm" id="fbClose">Fermer</button>
+        <button class="sm" id="fbCopy">${esc(t('fb.copyClaude'))}</button>
+        <button class="sec sm" id="fbClose">${esc(t('fb.close'))}</button>
         <span class="grow"></span><span class="fbhint" id="fbMsg"></span></div>`;
     document.body.appendChild(pop);place(pop,x,y);
     const ta=pop.querySelector('#fbWish');ta.focus();
     pop.querySelector('#fbClose').onclick=close;
     pop.querySelector('#fbCopy').onclick=async()=>{const ok=await copy(instruction(d,ta.value.trim()));
-      pop.querySelector('#fbMsg').textContent=ok?'copié ✓ — colle-le à Claude':'copie refusée';};
+      pop.querySelector('#fbMsg').textContent=ok?t('fb.copiedClaude'):t('fb.copyFail');};
   }
   function flash(el,txt){const l=el.querySelector('.lbl');if(l)l.textContent=txt;}
   function escHtml(s){return String(s).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));}

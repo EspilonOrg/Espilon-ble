@@ -1,17 +1,16 @@
-"""Backend bluepy (Linux uniquement) pour ble_tools.py.
+"""bluepy backend (Linux only) for ble_tools.py.
 
-bluepy est synchrone et pilote un processus `bluepy-helper` qui n'est pas
-thread-safe. Toutes ses fonctions sont donc appelées depuis UN seul thread
-dédié, et ce module expose la petite partie de l'API de bleak dont
-ble_tools.py se sert (BleakClient, services, caractéristiques, descripteurs).
-Les commandes de l'outil fonctionnent ainsi sans changement avec l'un ou
-l'autre backend.
+bluepy is synchronous and drives a `bluepy-helper` process that is not
+thread-safe. All of its functions are therefore called from a SINGLE
+dedicated thread, and this module exposes the small part of the bleak API
+that ble_tools.py uses (BleakClient, services, characteristics, descriptors).
+The tool's commands thus work unchanged with either backend.
 
-Différences utiles par rapport à bleak :
-  - la MTU se règle vraiment (--mtu) ;
-  - bluepy-helper transmet toutes les notifications reçues, même sur une
-    caractéristique qui n'annonce ni notify ni indicate (pas de filtrage
-    par le système comme avec BlueZ/D-Bus ou WinRT).
+Useful differences compared to bleak:
+  - the MTU is actually configurable (--mtu);
+  - bluepy-helper forwards every notification received, even on a
+    characteristic that advertises neither notify nor indicate (no filtering
+    by the system as with BlueZ/D-Bus or WinRT).
 """
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
@@ -20,10 +19,10 @@ from bluepy import btle
 
 SIG_BASE = "-0000-1000-8000-00805f9b34fb"
 CCCD_UUID = "00002902" + SIG_BASE
-# déclarations GATT renvoyées par "find information" qui ne sont pas des descripteurs
+# GATT declarations returned by "find information" that are not descriptors
 DECLARATION_UUIDS = {f"0000{u}{SIG_BASE}" for u in ("2800", "2801", "2802", "2803")}
 
-# bit de propriété -> nom utilisé par bleak
+# property bit -> name used by bleak
 PROP_BITS = [
     (0x01, "broadcast"), (0x02, "read"), (0x04, "write-without-response"), (0x08, "write"),
     (0x10, "notify"), (0x20, "indicate"), (0x40, "authenticated-signed-writes"),
@@ -36,7 +35,7 @@ class BluepyError(Exception):
 
 
 def normalize_uuid(u):
-    """'ff01', '0xff01', '0000ff01' ou UUID complet -> UUID 128 bits en minuscules."""
+    """'ff01', '0xff01', '0000ff01' or full UUID -> lowercase 128-bit UUID."""
     u = str(u).lower().removeprefix("0x")
     if len(u) == 4:
         u = "0000" + u
@@ -45,7 +44,7 @@ def normalize_uuid(u):
     return u
 
 
-# ------------------------------------------------- objets façon bleak
+# ------------------------------------------------- bleak-style objects
 
 class Descriptor:
     def __init__(self, handle, uuid, characteristic_handle):
@@ -59,8 +58,8 @@ class Descriptor:
 
 class Characteristic:
     def __init__(self, handle, value_handle, uuid, prop_bits, service_uuid):
-        self.handle = handle              # handle de la déclaration (comme bleak)
-        self.value_handle = value_handle  # handle de la valeur (comme gatttool)
+        self.handle = handle              # declaration handle (like bleak)
+        self.value_handle = value_handle  # value handle (like gatttool)
         self.uuid = uuid
         self.properties = [name for bit, name in PROP_BITS if prop_bits & bit]
         self.service_uuid = service_uuid
@@ -106,16 +105,16 @@ class _Delegate(btle.DefaultDelegate):
         super().__init__()
         self.client = client
 
-    def handleNotification(self, cHandle, data):  # appelé dans le thread bluepy
+    def handleNotification(self, cHandle, data):  # called in the bluepy thread
         self.client._dispatch(cHandle, bytes(data))
 
 
 # ------------------------------------------------------------- client
 
 class BluepyClient:
-    """Équivalent (partiel) de bleak.BleakClient au-dessus de bluepy."""
+    """(Partial) equivalent of bleak.BleakClient on top of bluepy."""
 
-    # bluepy reçoit aussi les notifications non sollicitées (voir en-tête)
+    # bluepy also receives unsolicited notifications (see header)
     accepts_unsolicited = True
 
     def __init__(self, address, iface=0, timeout=20, mtu=None):
@@ -127,24 +126,24 @@ class BluepyClient:
         self._p = None
         self._connected = False
         self._mtu = 23
-        self._subs = {}        # handle de valeur -> (caractéristique, callback)
+        self._subs = {}        # value handle -> (characteristic, callback)
         self._poller = None
         self._loop = None
         self.services = None
 
-    # -- exécution dans le thread bluepy, erreurs converties
+    # -- run in the bluepy thread, converting errors
     async def _run(self, fn, *args, **kwargs):
         def call():
             try:
                 return fn(*args, **kwargs)
             except btle.BTLEDisconnectError as e:
                 self._connected = False
-                raise BluepyError(f"déconnecté : {e}") from None
+                raise BluepyError(f"disconnected: {e}") from None
             except btle.BTLEException as e:
                 raise BluepyError(str(e).strip()) from None
         return await self._loop.run_in_executor(self._ex, call)
 
-    # -- connexion
+    # -- connection
     async def __aenter__(self):
         await self.connect()
         return self
@@ -157,13 +156,13 @@ class BluepyClient:
 
         def do_connect():
             last = None
-            # le type d'adresse n'est pas connu d'avance : public puis random
+            # the address type is not known in advance: try public then random
             for addr_type in (btle.ADDR_TYPE_PUBLIC, btle.ADDR_TYPE_RANDOM):
                 p = btle.Peripheral()
                 try:
                     try:
                         p.connect(self.address, addr_type, iface=self._iface, timeout=self._timeout)
-                    except TypeError:  # bluepy < 1.3.0 : pas de timeout
+                    except TypeError:  # bluepy < 1.3.0: no timeout
                         p.connect(self.address, addr_type, iface=self._iface)
                     return p
                 except btle.BTLEException as e:
@@ -172,7 +171,7 @@ class BluepyClient:
                         p.disconnect()
                     except Exception:
                         pass
-            raise BluepyError(f"connexion à {self.address} impossible : {str(last).strip()}")
+            raise BluepyError(f"cannot connect to {self.address}: {str(last).strip()}")
 
         try:
             self._p = await self._loop.run_in_executor(self._ex, do_connect)
@@ -212,7 +211,7 @@ class BluepyClient:
     def mtu_size(self):
         return self._mtu
 
-    # -- découverte
+    # -- discovery
     def _discover(self):
         services = []
         for s in sorted(self._p.getServices(), key=lambda s: s.hndStart):
@@ -221,10 +220,10 @@ class BluepyClient:
             for i, c in enumerate(chars):
                 char = Characteristic(c.handle, c.valHandle, str(c.uuid).lower(),
                                       c.properties, svc.uuid)
-                # descripteurs : entre la valeur et la caractéristique suivante.
-                # getDescriptors lève « No attribute found » (0x0a) si la plage est
-                # vide : on le traite comme « aucun descripteur » plutôt que de
-                # casser toute la découverte.
+                # descriptors: between the value and the next characteristic.
+                # getDescriptors raises "No attribute found" (0x0a) if the range is
+                # empty: treat it as "no descriptors" rather than breaking the
+                # whole discovery.
                 end = chars[i + 1].handle - 1 if i + 1 < len(chars) else s.hndEnd
                 if end > c.valHandle:
                     try:
@@ -239,11 +238,11 @@ class BluepyClient:
             services.append(svc)
         return ServiceCollection(services)
 
-    # -- lecture / écriture
+    # -- read / write
     def _char(self, spec):
         char = spec if isinstance(spec, Characteristic) else self.services.get_characteristic(spec)
         if char is None:
-            raise BluepyError(f"caractéristique introuvable : {spec}")
+            raise BluepyError(f"characteristic not found: {spec}")
         return char
 
     async def read_gatt_char(self, char):
@@ -267,8 +266,8 @@ class BluepyClient:
             self._loop.call_soon_threadsafe(callback, char, bytearray(data))
 
     async def _poll(self):
-        # bluepy ne livre les notifications que pendant un appel : on attend
-        # par petites tranches pour laisser passer les autres commandes
+        # bluepy only delivers notifications during a call: wait in small
+        # slices to let the other commands through
         while self._subs and self._connected:
             await self._run(self._p.waitForNotifications, 0.05)
             await asyncio.sleep(0)
@@ -278,7 +277,7 @@ class BluepyClient:
         if enable_cccd:
             cccd = char.get_descriptor(CCCD_UUID)
             if cccd is None:
-                raise BluepyError(f"pas de CCCD (0x2902) sur 0x{char.handle:04x}")
+                raise BluepyError(f"no CCCD (0x2902) on 0x{char.handle:04x}")
             value = b"\x01\x00" if "notify" in char.properties else b"\x02\x00"
             await self.write_gatt_descriptor(cccd.handle, value)
         self._subs[char.value_handle] = (char, callback)
@@ -310,7 +309,7 @@ def _uuid_list(raw, size):
 
 
 def parse_scan_entry(e):
-    """ScanEntry bluepy -> dict au même format que pour bleak (voir ble_tools.scan_ble)."""
+    """bluepy ScanEntry -> dict in the same format as for bleak (see ble_tools.scan_ble)."""
     data = {tag: bytes(v) for tag, v in getattr(e, "scanData", {}).items()}
     name = None
     for tag in (0x09, 0x08):
@@ -349,11 +348,11 @@ def parse_scan_entry(e):
 
 
 async def scan(timeout, iface=0):
-    """Scan BLE (nécessite les droits root ou CAP_NET_ADMIN sur bluepy-helper)."""
+    """BLE scan (requires root privileges or CAP_NET_ADMIN on bluepy-helper)."""
     def do_scan():
         try:
             return btle.Scanner(int(iface)).scan(timeout)
         except btle.BTLEException as e:
-            raise BluepyError(f"scan impossible (lancer avec sudo ?) : {str(e).strip()}") from None
+            raise BluepyError(f"scan failed (run with sudo?): {str(e).strip()}") from None
     entries = await asyncio.to_thread(do_scan)
     return [parse_scan_entry(e) for e in entries]

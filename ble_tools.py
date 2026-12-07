@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Outils BLE : backend bleak (défaut, Windows/Linux/macOS) ou bluepy (Linux, --backend bluepy).
+"""BLE tools: bleak backend (default, Windows/Linux/macOS) or bluepy (Linux, --backend bluepy).
 
-Exemples :
+Examples:
     python ble_tools.py recon
     python ble_tools.py recon AC:EB:E6:DA:26:8A
     python ble_tools.py info AC:EB:E6:DA:26:8A
@@ -11,19 +11,19 @@ Exemples :
     python ble_tools.py write AC:EB:E6:DA:26:8A --uuid 0000ff0c-0000-1000-8000-00805f9b34fb -d test --listen
     python ble_tools.py listen AC:EB:E6:DA:26:8A --hex 0x3f
     python ble_tools.py brute AC:EB:E6:DA:26:8A 0x2a -r 0-255 --match "^OK"
-    python ble_tools.py shell AC:EB:E6:DA:26:8A      (une seule connexion, commandes interactives)
+    python ble_tools.py shell AC:EB:E6:DA:26:8A      (single connection, interactive commands)
     sudo python3 ble_tools.py --backend bluepy --mtu 100 read AC:EB:E6:DA:26:8A 0x29   (Linux)
 
-Handles : une caractéristique occupe au moins deux handles — la *déclaration*
-(type 0x2803) puis la *valeur* juste après — et les outils n'affichent pas tous
-le même. Le handle exposé par bleak (`char.handle`) n'est PAS portable : selon le
-backend (BlueZ / Windows / macOS) il peut pointer la déclaration ou la valeur. On
-ne code donc jamais un handle en dur ni un décalage « +1 » comme une certitude :
-on énumère l'appareil et on se fie à ce qu'il répond. En conséquence `resolve()`
-accepte le numéro de déclaration comme celui de valeur (il cherche à ±1) et les
-lectures/écritures passent toujours par l'objet caractéristique résolu, jamais par
-un entier recalculé. Les value handles « déclaration + 1 » affichés sont des
-suppositions, signalées comme telles.
+Handles: a characteristic occupies at least two handles — the *declaration*
+(type 0x2803) then the *value* right after — and the tools don't all display
+the same one. The handle exposed by bleak (`char.handle`) is NOT portable: depending
+on the backend (BlueZ / Windows / macOS) it may point to the declaration or the value.
+So we never hardcode a handle nor treat a "+1" offset as a certainty:
+we enumerate the device and rely on what it answers. Consequently `resolve()`
+accepts the declaration number as the value one (it searches at +/-1) and
+reads/writes always go through the resolved characteristic object, never through
+a recomputed integer. The displayed "declaration + 1" value handles are
+guesses, flagged as such.
 """
 import argparse
 import asyncio
@@ -40,8 +40,8 @@ import tempfile
 import time
 import warnings
 
-# bleak (BlueZ) émet « Using default MTU value » dès qu'on lit client.mtu_size
-# avant la négociation MTU : avertissement cosmétique qui pollue shell/info.
+# bleak (BlueZ) emits "Using default MTU value" as soon as client.mtu_size is read
+# before MTU negotiation: a cosmetic warning that clutters shell/info.
 warnings.filterwarnings("ignore", message="Using default MTU value")
 
 import tabulate as tabulate_module
@@ -49,9 +49,9 @@ from tabulate import tabulate
 
 
 def _add_sudo_user_site():
-    """Sous `sudo`, root ne voit pas le site-packages --user de l'utilisateur
-    d'origine (où bleak est souvent installé) : on l'ajoute au path. Permet de
-    lancer tout l'outil en sudo (requis pour btmon --smp) sans « bleak absent »."""
+    """Under `sudo`, root does not see the original user's --user site-packages
+    (where bleak is often installed): we add it to the path. Allows running the
+    whole tool under sudo (required for btmon --smp) without "bleak missing"."""
     su = os.environ.get("SUDO_USER")
     if not su or not hasattr(os, "geteuid") or os.geteuid() != 0:
         return
@@ -73,7 +73,7 @@ try:
     from bleak.exc import BleakError
     from bleak.uuids import uuidstr_to_str
     HAVE_BLEAK = True
-except ImportError:  # possible sous Linux si seul bluepy est installé
+except ImportError:  # possible on Linux if only bluepy is installed
     HAVE_BLEAK = False
 
     class BleakError(Exception):
@@ -86,28 +86,28 @@ MAC_RE = re.compile(r"^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$")
 IS_LINUX = sys.platform.startswith("linux")
 IS_WINDOWS = sys.platform == "win32"
 
-# erreurs BLE attendues ; BluepyError s'y ajoute quand le backend bluepy est chargé
+# expected BLE errors; BluepyError is added when the bluepy backend is loaded
 BLE_ERRORS = (BleakError,)
 BACKENDS = ("bleak", "bluepy")
 
 
 def load_bluepy():
-    """Importe le backend bluepy (Linux) et ajoute ses erreurs à BLE_ERRORS."""
+    """Imports the bluepy backend (Linux) and adds its errors to BLE_ERRORS."""
     global BLE_ERRORS
     try:
         import bluepy_backend
     except ImportError as e:
-        print(f"[ERROR] backend bluepy indisponible ({e}). Installez-le : pip install bluepy")
+        print(f"[ERROR] bluepy backend unavailable ({e}). Install it: pip install bluepy")
         sys.exit(1)
     if bluepy_backend.BluepyError not in BLE_ERRORS:
         BLE_ERRORS += (bluepy_backend.BluepyError,)
     return bluepy_backend
 
 
-# ---------------------------------------------------------------- utilitaires
+# ---------------------------------------------------------------- utilities
 
 def as_text(data: bytes):
-    """Renvoie la valeur en texte si elle est imprimable, sinon None."""
+    """Returns the value as text if it is printable, otherwise None."""
     data = bytes(data)
     try:
         text = data.decode("utf-8").rstrip("\x00")
@@ -117,23 +117,23 @@ def as_text(data: bytes):
 
 
 def fmt_value(data: bytes) -> str:
-    """Texte si la valeur est imprimable, sinon hex (ordre du fil)."""
+    """Text if the value is printable, otherwise hex (wire order)."""
     text = as_text(data)
     return text if text is not None else bytes(data).hex()
 
 
 def hex_spaced(data: bytes) -> str:
-    """Hex avec un espace par octet : « 2c 01 » plutôt que « 2c01 »."""
+    """Hex with one space per byte: "2c 01" rather than "2c01"."""
     return " ".join(f"{b:02x}" for b in bytes(data))
 
 
 def int_views(data: bytes):
-    """Lecture entière d'une valeur courte, dans les deux ordres d'octets.
+    """Integer reading of a short value, in both byte orders.
 
-    Le BLE stocke presque tout en little-endian, mais rien ne le garantit pour
-    une valeur générique : on montre les deux et on laisse l'utilisateur trancher
-    au lieu de supposer (ex. « 2c 01 » = 300 en LE, PAS 11265). Renvoie None si
-    ça n'a pas de sens (valeur vide ou trop longue pour être un entier)."""
+    BLE stores almost everything little-endian, but nothing guarantees it for
+    a generic value: we show both and let the user decide instead of assuming
+    (e.g. "2c 01" = 300 in LE, NOT 11265). Returns None if it makes no sense
+    (empty value or too long to be an integer)."""
     data = bytes(data)
     n = len(data)
     if n == 0 or n > 8:
@@ -146,8 +146,8 @@ def int_views(data: bytes):
 
 
 def read_display(data: bytes) -> str:
-    """Affichage d'une valeur lue : texte tel quel, sinon octets + lectures LE/BE
-    pour désamorcer le piège de l'endianness (utilisé par la commande `read`)."""
+    """Display of a read value: text as-is, otherwise bytes + LE/BE readings
+    to defuse the endianness trap (used by the `read` command)."""
     data = bytes(data)
     text = as_text(data)
     if text is not None:
@@ -162,28 +162,28 @@ def parse_handle(value: str) -> int:
     return int(value, 16)
 
 
-# Bits de l'octet « propriétés » d'une déclaration de caractéristique (0x2803).
+# Bits of the "properties" byte of a characteristic declaration (0x2803).
 _PROP_BITS = [
     (0x01, "B", "broadcast"), (0x02, "R", "read"),
-    (0x04, "w", "write-sans-réponse"), (0x08, "W", "write"),
+    (0x04, "w", "write-without-response"), (0x08, "W", "write"),
     (0x10, "N", "notify"), (0x20, "I", "indicate"),
     (0x40, "S", "signed-writes"), (0x80, "X", "extended-props"),
 ]
 
 
 def _props_from_byte(props: int):
-    """Octet de propriétés -> liste de lettres (R/W/N/...), ordre des bits."""
+    """Properties byte -> list of letters (R/W/N/...), bit order."""
     return [letter for bit, letter, _ in _PROP_BITS if props & bit]
 
 
 def _decode_char_declaration(data: bytes):
-    """Décode un attribut déclaration de caractéristique (UUID 0x2803) si `data`
-    en a la forme : 1 octet propriétés + 2 octets handle de valeur (little-endian)
-    + UUID (2, 4 ou 16 octets, little-endian sur le fil).
+    """Decodes a characteristic declaration attribute (UUID 0x2803) if `data`
+    has the right shape: 1 properties byte + 2 bytes value handle (little-endian)
+    + UUID (2, 4 or 16 bytes, little-endian on the wire).
 
-    Renvoie (props_byte, value_handle, uuid_str, [lettres]) ou None si la taille
-    ne colle pas. NB : seule la forme est vérifiée — à recouper avec le handle
-    (une vraie déclaration pointe vers handle+1) avant de conclure."""
+    Returns (props_byte, value_handle, uuid_str, [letters]) or None if the size
+    does not fit. NB: only the shape is checked — cross-check with the handle
+    (a real declaration points to handle+1) before concluding."""
     data = bytes(data)
     if len(data) not in (5, 7, 19):
         return None
@@ -194,7 +194,7 @@ def _decode_char_declaration(data: bytes):
         uuid = f"0x{int.from_bytes(ub, 'little'):04x}"
     elif len(ub) == 4:
         uuid = f"0x{int.from_bytes(ub, 'little'):08x}"
-    else:  # 128 bits : octets en little-endian sur le fil -> on inverse
+    else:  # 128 bits: little-endian bytes on the wire -> we reverse
         b = ub[::-1]
         uuid = (f"{b[0:4].hex()}-{b[4:6].hex()}-{b[6:8].hex()}-"
                 f"{b[8:10].hex()}-{b[10:16].hex()}")
@@ -202,7 +202,7 @@ def _decode_char_declaration(data: bytes):
 
 
 def decode_ble_flags(flag_value):
-    """Décode le champ Flags (AD type 0x01) d'une publicité BLE."""
+    """Decodes the Flags field (AD type 0x01) of a BLE advertisement."""
     if isinstance(flag_value, str):
         flag_value = int(flag_value, 16)
     results = []
@@ -218,46 +218,46 @@ def decode_ble_flags(flag_value):
         results.append("Simultaneous LE and BR/EDR (Host)")
     if flag_value & 0xE0:
         results.append("Reserved bits set (unexpected)")
-    return results or ["Aucun flag connu activé"]
+    return results or ["No known flag set"]
 
 
 def classify_address(address, addr_type):
-    """Type d'adresse BLE lisible. 'public' = assignée IEEE (OUI constructeur).
-    Une adresse 'random' se sous-classe via les 2 bits de poids fort du 1er octet :
-    0b11 = statique, 0b01 = résoluble (RPA), 0b00 = non-résoluble (NRPA),
-    0b10 = réservé."""
+    """Human-readable BLE address type. 'public' = IEEE-assigned (manufacturer OUI).
+    A 'random' address is sub-classified via the 2 most-significant bits of the 1st byte:
+    0b11 = static, 0b01 = resolvable (RPA), 0b00 = non-resolvable (NRPA),
+    0b10 = reserved."""
     if not addr_type:
         return "?"
     at = str(addr_type).lower()
     if at == "public":
-        return "public (assignée IEEE / OUI constructeur)"
+        return "public (IEEE-assigned / manufacturer OUI)"
     if at == "random":
         try:
             msb = int(str(address).split(":")[0], 16)
         except (ValueError, AttributeError, IndexError):
-            return "random (sous-type indéterminé)"
-        kind = {0b11: "statique", 0b01: "résoluble (RPA)",
-                0b00: "non-résoluble (NRPA)", 0b10: "réservé"}[(msb >> 6) & 0b11]
+            return "random (undetermined sub-type)"
+        kind = {0b11: "static", 0b01: "resolvable (RPA)",
+                0b00: "non-resolvable (NRPA)", 0b10: "reserved"}[(msb >> 6) & 0b11]
         return f"random — {kind}"
     return at
 
 
-# Catégories « Appearance » (BT SIG) : value >> 6 = catégorie, 6 bits bas = sous-cat.
-# Sous-ensemble courant ; une catégorie absente est signalée « inconnue ».
+# "Appearance" categories (BT SIG): value >> 6 = category, low 6 bits = sub-cat.
+# Common subset; a missing category is reported as "unknown".
 APPEARANCE_CATEGORIES = {
-    0x000: "Générique / Inconnu", 0x001: "Téléphone", 0x002: "Ordinateur",
-    0x003: "Montre", 0x004: "Horloge", 0x005: "Écran", 0x006: "Télécommande",
-    0x007: "Lunettes", 0x008: "Tag", 0x009: "Porte-clés", 0x00A: "Lecteur multimédia",
-    0x00B: "Lecteur code-barres", 0x00C: "Thermomètre",
-    0x00D: "Capteur fréquence cardiaque", 0x00E: "Tension artérielle",
-    0x00F: "Périphérique HID", 0x010: "Glucomètre", 0x011: "Capteur course/marche",
-    0x012: "Cyclisme", 0x031: "Oxymètre de pouls", 0x033: "Balance / poids",
-    0x051: "Capteur extérieur",
+    0x000: "Generic / Unknown", 0x001: "Phone", 0x002: "Computer",
+    0x003: "Watch", 0x004: "Clock", 0x005: "Display", 0x006: "Remote Control",
+    0x007: "Glasses", 0x008: "Tag", 0x009: "Keyring", 0x00A: "Media Player",
+    0x00B: "Barcode Scanner", 0x00C: "Thermometer",
+    0x00D: "Heart Rate Sensor", 0x00E: "Blood Pressure",
+    0x00F: "HID Device", 0x010: "Glucose Meter", 0x011: "Running/Walking Sensor",
+    0x012: "Cycling", 0x031: "Pulse Oximeter", 0x033: "Scale / Weight",
+    0x051: "Outdoor Sensor",
 }
 
 
 def decode_appearance(value):
-    """Décode le champ Appearance (16 bits) en catégorie lisible, ou None."""
+    """Decodes the Appearance field (16 bits) into a readable category, or None."""
     if value is None:
         return None
     try:
@@ -266,18 +266,18 @@ def decode_appearance(value):
         return None
     cat = (value >> 6) & 0x3FF
     sub = value & 0x3F
-    name = APPEARANCE_CATEGORIES.get(cat, "catégorie inconnue")
+    name = APPEARANCE_CATEGORIES.get(cat, "unknown category")
     s = f"0x{value:04x} — {name}"
     if sub:
-        s += f" (sous-catégorie {sub})"
+        s += f" (sub-category {sub})"
     return s
 
 
 # ------------------------------------------- Company IDs (manufacturer data)
 
-# Sous-ensemble de la liste officielle BT SIG "Assigned Numbers / Company
-# Identifiers". Volontairement partiel (vendors courants) : un ID absent est
-# signalé "inconnu" plutôt que deviné. Réf : bluetooth.com/specifications/assigned-numbers.
+# Subset of the official BT SIG "Assigned Numbers / Company Identifiers" list.
+# Deliberately partial (common vendors): a missing ID is reported as
+# "unknown" rather than guessed. Ref: bluetooth.com/specifications/assigned-numbers.
 COMPANY_IDS = {
     0x0000: "Ericsson Technology Licensing",
     0x0001: "Nokia Mobile Phones",
@@ -307,15 +307,15 @@ COMPANY_IDS = {
 
 
 def company_name(cid):
-    """Nom du fabricant pour un Company ID (16 bits), ou 'inconnu'."""
+    """Manufacturer name for a Company ID (16 bits), or 'unknown'."""
     if isinstance(cid, str):
         cid = int(cid, 16)
-    return COMPANY_IDS.get(cid, "inconnu")
+    return COMPANY_IDS.get(cid, "unknown")
 
 
-# ----------------------------------------------- codes d'erreur ATT (audit)
+# ----------------------------------------------- ATT error codes (audit)
 
-# Bluetooth Core, Vol 3 Part F §3.4.1.1 : code -> nom.
+# Bluetooth Core, Vol 3 Part F 3.4.1.1: code -> name.
 ATT_ERRORS = {
     0x01: "Invalid Handle",
     0x02: "Read Not Permitted",
@@ -337,25 +337,25 @@ ATT_ERRORS = {
     0x12: "Database Out Of Sync",
     0x13: "Value Not Allowed",
 }
-# codes qui trahissent une vraie protection de sécurité (vs simple permission)
+# codes that reveal a genuine security protection (vs a plain permission)
 ATT_SECURITY = {0x05, 0x08, 0x0C, 0x0F}
 ATT_PERMISSION = {0x02, 0x03}
 
 
 def _find_att_code(msg, op):
-    """Retrouve un code d'erreur ATT dans le message d'exception (bleak/bluepy).
+    """Finds an ATT error code in the exception message (bleak/bluepy).
 
-    Les trois backends le formulent autrement : WinRT donne le nom
-    (`InsufficientAuthentication`), BlueZ un nom D-Bus (`NotPermitted`),
-    bluepy un `code: N`. `op` ('read'/'write') lève l'ambiguïté de NotPermitted.
+    The three backends phrase it differently: WinRT gives the name
+    (`InsufficientAuthentication`), BlueZ a D-Bus name (`NotPermitted`),
+    bluepy a `code: N`. `op` ('read'/'write') resolves the NotPermitted ambiguity.
     """
     low = msg.lower()
     nospace = re.sub(r"[\s_]", "", low)
-    # 1) nom ATT complet (WinRT GattProtocolError, ou texte « write not permitted »)
+    # 1) full ATT name (WinRT GattProtocolError, or text "write not permitted")
     for code, name in ATT_ERRORS.items():
         if re.sub(r"\s", "", name.lower()) in nospace:
             return code
-    # 2) noms d'erreur D-Bus de BlueZ
+    # 2) BlueZ D-Bus error names
     if "notauthorized" in nospace:
         return 0x05
     if "notpermitted" in nospace:
@@ -364,11 +364,11 @@ def _find_att_code(msg, op):
         return 0x06
     if "invalidvaluelength" in nospace:
         return 0x0D
-    # 3) bluepy : « code: 5 »
+    # 3) bluepy: "code: 5"
     m = re.search(r"code:?\s*(\d+)", low)
     if m and int(m.group(1)) in ATT_ERRORS:
         return int(m.group(1))
-    # 4) code hex près d'un mot d'erreur
+    # 4) hex code near an error word
     m = re.search(r"(?:error|status|protocol)[^0-9a-fx]*0x([0-9a-f]{2})", low)
     if m and int(m.group(1), 16) in ATT_ERRORS:
         return int(m.group(1), 16)
@@ -376,7 +376,7 @@ def _find_att_code(msg, op):
 
 
 def classify_att(exc, op):
-    """Exception BLE -> {code, name, category, error}. category : secure/perm/other."""
+    """BLE exception -> {code, name, category, error}. category: secure/perm/other."""
     msg = str(exc)
     code = _find_att_code(msg, op)
     if code is None:
@@ -391,7 +391,7 @@ def run(cmd):
     try:
         return subprocess.check_output(cmd, shell=True, text=True).strip()
     except subprocess.CalledProcessError as e:
-        print(f"[ERREUR] {cmd} -> {e.output}")
+        print(f"[ERROR] {cmd} -> {e.output}")
         sys.exit(1)
 
 
@@ -400,7 +400,7 @@ def get_current_mac(iface):
     match = re.search(r"BD Address: ([0-9A-Fa-f:]{17})", output)
     if match:
         return match.group(1).upper()
-    raise RuntimeError(f"MAC Bluetooth non trouvée sur hci{iface}")
+    raise RuntimeError(f"Bluetooth MAC not found on hci{iface}")
 
 
 def set_mac(iface, new_mac):
@@ -413,8 +413,8 @@ def set_mac(iface, new_mac):
 # ----------------------------------------------------------------- recon
 
 def _adv_details(adv):
-    """Infos dépendantes de la plateforme : flags, type d'adresse, connectable,
-    appearance (quand la pile les expose)."""
+    """Platform-dependent info: flags, address type, connectable,
+    appearance (when the stack exposes them)."""
     flags = addr_type = connectable = appearance = None
     pdata = adv.platform_data
     if IS_WINDOWS and len(pdata) > 1 and pdata[1] is not None:
@@ -444,10 +444,10 @@ def _adv_details(adv):
 
 
 def _passive_or_patterns():
-    """Motifs 'catch-all' exigés par BlueZ pour le scan passif (API Advertisement
-    Monitor). Un OrPattern par type d'AD courant, contenu vide = n'importe quelle
-    valeur ; leur union (OR) couvre la quasi-totalité des advertisements réels.
-    Sans ces motifs, bleak refuse le mode passif sous Linux."""
+    """'catch-all' patterns required by BlueZ for passive scanning (Advertisement
+    Monitor API). One OrPattern per common AD type, empty content = any
+    value; their union (OR) covers nearly all real advertisements.
+    Without these patterns, bleak refuses passive mode on Linux."""
     from bleak.args.bluez import OrPattern
     from bleak.assigned_numbers import AdvertisementDataType as T
     types = [
@@ -461,16 +461,16 @@ def _passive_or_patterns():
 
 
 async def scan_bleak(timeout, adapter_kw=None, passive=False):
-    """Scan avec bleak -> liste de dicts (même format que bluepy_backend.parse_scan_entry).
+    """Scan with bleak -> list of dicts (same format as bluepy_backend.parse_scan_entry).
 
-    passive=True : écoute pure (aucun SCAN_REQ émis). passive=False : scan actif
-    (SCAN_REQ -> SCAN_RSP, récupère souvent le nom complet / données de scan response).
+    passive=True: pure listening (no SCAN_REQ emitted). passive=False: active scan
+    (SCAN_REQ -> SCAN_RSP, often retrieves the full name / scan response data).
     """
     mode = "passive" if passive else "active"
     kwargs = dict(adapter_kw or {})
     if passive and IS_LINUX:
-        # Sous BlueZ, le scan passif passe par l'Advertisement Monitor et exige des
-        # or_patterns ; on les ajoute sans écraser l'adaptateur déjà dans 'bluez'.
+        # Under BlueZ, passive scanning goes through the Advertisement Monitor and
+        # requires or_patterns; we add them without overwriting the adapter already in 'bluez'.
         bluez = dict(kwargs.get("bluez") or {})
         bluez["or_patterns"] = _passive_or_patterns()
         kwargs["bluez"] = bluez
@@ -497,12 +497,12 @@ async def scan_bleak(timeout, adapter_kw=None, passive=False):
 
 async def scan_ble(mac, timeout, hide_unknown=False, full=False, adapter_kw=None, backend="bleak",
                    iface="0", passive=True):
-    mode = "passif" if passive else "actif"
-    print(f"Scan BLE {mode} ({backend})... (durée : {timeout}s)")
+    mode = "passive" if passive else "active"
+    print(f"{mode} BLE scan ({backend})... (duration: {timeout}s)")
     if backend == "bluepy":
-        # bluepy scanne toujours en actif ; l'option passive ne s'applique qu'à bleak.
+        # bluepy always scans actively; the passive option only applies to bleak.
         if passive:
-            print("[INFO] --backend bluepy ignore le mode passif (scan actif).")
+            print("[INFO] --backend bluepy ignores passive mode (active scan).")
         found = await load_bluepy().scan(timeout, iface)
     else:
         try:
@@ -510,18 +510,18 @@ async def scan_ble(mac, timeout, hide_unknown=False, full=False, adapter_kw=None
         except BLE_ERRORS as e:
             if passive:
                 if "experimental" in str(e).lower():
-                    print("[INFO] Scan passif indisponible : BlueZ doit tourner en mode "
-                          "expérimental (API Advertisement Monitor).")
-                    print("        → active 'Experimental = true' dans /etc/bluetooth/main.conf "
-                          "puis : sudo systemctl restart bluetooth")
-                    print("        → sinon, scan actif immédiat avec --active")
+                    print("[INFO] Passive scan unavailable: BlueZ must run in "
+                          "experimental mode (Advertisement Monitor API).")
+                    print("        -> enable 'Experimental = true' in /etc/bluetooth/main.conf "
+                          "then: sudo systemctl restart bluetooth")
+                    print("        -> otherwise, run an active scan right away with --active")
                 else:
-                    print(f"[INFO] Scan passif refusé ({e}). Réessaie avec --active, ou "
-                          "vérifie le mode expérimental BlueZ (voir 'doctor').")
+                    print(f"[INFO] Passive scan refused ({e}). Retry with --active, or "
+                          "check BlueZ experimental mode (see 'doctor').")
                 return
             raise
     if not found:
-        print("Aucun périphérique trouvé.")
+        print("No device found.")
         return
 
     if mac is None:
@@ -529,15 +529,15 @@ async def scan_ble(mac, timeout, hide_unknown=False, full=False, adapter_kw=None
         for e in found:
             if hide_unknown and not e["name"]:
                 continue
-            table.append([e["address"], e["name"] or "<inconnu>", e["addr_type"] or "?",
+            table.append([e["address"], e["name"] or "<unknown>", e["addr_type"] or "?",
                           "?" if e["connectable"] is None else e["connectable"], e["rssi"]])
         table.sort(key=lambda r: r[4], reverse=True)
         if full:
-            headers = ["Adresse", "Name", "Type", "Connectable", "RSSI (dBm)"]
+            headers = ["Address", "Name", "Type", "Connectable", "RSSI (dBm)"]
             print(tabulate(table, headers=headers, tablefmt="fancy_grid"))
         else:
             print(tabulate([[r[0], r[1], r[4]] for r in table],
-                           headers=["Adresse", "Name", "RSSI (dBm)"], tablefmt="fancy_grid"))
+                           headers=["Address", "Name", "RSSI (dBm)"], tablefmt="fancy_grid"))
         return
 
     for e in found:
@@ -545,42 +545,42 @@ async def scan_ble(mac, timeout, hide_unknown=False, full=False, adapter_kw=None
             continue
         flags = e["flags"]
         appearance = decode_appearance(e.get("appearance"))
-        print(f"Adresse       : {e['address']}")
-        print(f"Nom           : {e['name'] or '<inconnu>'}")
-        print(f"Type d'adresse: {classify_address(e['address'], e['addr_type'])}")
+        print(f"Address       : {e['address']}")
+        print(f"Name          : {e['name'] or '<unknown>'}")
+        print(f"Address type  : {classify_address(e['address'], e['addr_type'])}")
         print(f"Connectable   : {'?' if e['connectable'] is None else e['connectable']}")
-        print(f"Flags         : {', '.join(decode_ble_flags(flags)) if flags is not None else 'Aucun flag'}")
+        print(f"Flags         : {', '.join(decode_ble_flags(flags)) if flags is not None else 'No flag'}")
         print(f"Appearance    : {appearance or '-'}")
         print(f"RSSI          : {e['rssi']} dBm")
         print(f"TX power      : {str(e['tx_power']) + ' dBm' if e['tx_power'] is not None else '-'}")
-        # UUIDs de service groupés par largeur (16 / 32 / 128 bits).
+        # Service UUIDs grouped by width (16 / 32 / 128 bits).
         by_width = {16: [], 32: [], 128: []}
         for width, label in categorize_uuids(e["service_uuids"]):
             by_width[width].append(label)
         if any(by_width.values()):
-            print("UUIDs service :")
+            print("Service UUIDs :")
             for width in (16, 32, 128):
                 if by_width[width]:
-                    print(f"  - {width} bits : {', '.join(by_width[width])}")
+                    print(f"  - {width} bits: {', '.join(by_width[width])}")
         else:
-            print("UUIDs service : -")
+            print("Service UUIDs : -")
         for cid, data in e["manufacturer_data"].items():
             print(f"Manufacturer 0x{cid:04x} ({company_name(cid)}) : {bytes(data).hex()}")
         for uuid, data in e["service_data"].items():
             print(f"Service data {uuid} : {fmt_value(data)}")
         return
-    print(f"{mac} non trouvé pendant le scan.")
+    print(f"{mac} not found during the scan.")
 
 
-# ------------------------------------------------------- résolution cible
+# ------------------------------------------------------- target resolution
 
 def resolve(client, handle=None, uuid=None):
-    """Retourne ('char', obj) ou ('desc', obj) pour un handle ou un UUID."""
+    """Returns ('char', obj) or ('desc', obj) for a handle or a UUID."""
     services = client.services
     if uuid is not None:
         char = services.get_characteristic(uuid)
         if char is None:
-            raise BleakError(f"Aucune caractéristique avec l'UUID {uuid}")
+            raise BleakError(f"No characteristic with UUID {uuid}")
         return "char", char
 
     char = services.get_characteristic(handle)
@@ -589,37 +589,37 @@ def resolve(client, handle=None, uuid=None):
     desc = services.get_descriptor(handle)
     if desc is not None:
         return "desc", desc
-    # Le numéro de bleak n'est pas portable : selon le stack, une caractéristique
-    # est numérotée à sa DÉCLARATION (Linux/BlueZ) ou à sa VALEUR. Mais la spec
-    # (Core Vol 3 Part G §3.3) impose que la valeur suive IMMÉDIATEMENT la
-    # déclaration : handle_valeur = handle_déclaration + 1, toujours. On lève donc
-    # l'ambiguïté avec cette règle au lieu de refuser.
-    below = services.get_characteristic(handle - 1)  # H = valeur de (H-1) ?
+    # bleak's number is not portable: depending on the stack, a characteristic
+    # is numbered at its DECLARATION (Linux/BlueZ) or at its VALUE. But the spec
+    # (Core Vol 3 Part G 3.3) requires the value to follow the declaration
+    # IMMEDIATELY: value_handle = declaration_handle + 1, always. So we resolve
+    # the ambiguity with this rule instead of refusing.
+    below = services.get_characteristic(handle - 1)  # H = value of (H-1)?
     if below is not None:
-        # H suit une déclaration -> H est forcément son attribut de VALEUR.
-        print(f"[INFO] 0x{handle:04x} = handle de VALEUR de la caractéristique "
-              f"{uuid_label(below.uuid)} (déclarée à 0x{below.handle:04x}). "
-              f"Lecture de sa valeur.")
+        # H follows a declaration -> H is necessarily its VALUE attribute.
+        print(f"[INFO] 0x{handle:04x} = VALUE handle of characteristic "
+              f"{uuid_label(below.uuid)} (declared at 0x{below.handle:04x}). "
+              f"Reading its value.")
         return "char", below
-    above = services.get_characteristic(handle + 1)  # H = déclaration, valeur à H+1 ?
+    above = services.get_characteristic(handle + 1)  # H = declaration, value at H+1?
     if above is not None:
-        print(f"[INFO] 0x{handle:04x} = DÉCLARATION de {uuid_label(above.uuid)} "
-              f"(valeur à 0x{above.handle + 1:04x}). Lecture de la valeur.")
+        print(f"[INFO] 0x{handle:04x} = DECLARATION of {uuid_label(above.uuid)} "
+              f"(value at 0x{above.handle + 1:04x}). Reading the value.")
         return "char", above
     raise BleakError(
-        f"Aucune caractéristique ni descripteur au handle 0x{handle:04x}. "
-        f"Si c'est un handle CACHÉ (vu par « audit sweep »), lis-le en brut : "
-        f"« read --brut 0x{handle:04x} » (lecture ATT directe, bluepy).")
+        f"No characteristic nor descriptor at handle 0x{handle:04x}. "
+        f"If it is a HIDDEN handle (seen via 'audit sweep'), read it raw: "
+        f"'read --raw 0x{handle:04x}' (direct ATT read, bluepy).")
 
 
 def notify_target(client, kind, obj):
-    """Caractéristique à laquelle s'abonner (un CCCD renvoie vers sa caractéristique)."""
+    """Characteristic to subscribe to (a CCCD points back to its characteristic)."""
     if kind == "desc":
         return client.services.get_characteristic(obj.characteristic_handle)
     return obj
 
 
-# --------------------------------------------------------------- commandes
+# --------------------------------------------------------------- commands
 
 SIG_BASE = "-0000-1000-8000-00805f9b34fb"
 SHORT_NAMES = {"2902": "CCCD (notif/indic on-off)", "2901": "User Description",
@@ -627,10 +627,10 @@ SHORT_NAMES = {"2902": "CCCD (notif/indic on-off)", "2901": "User Description",
 
 
 def uuid_label(u, show_all=False):
-    """UUID court + nom lisible (table du Bluetooth SIG fournie par bleak).
+    """Short UUID + readable name (Bluetooth SIG table provided by bleak).
 
-    0x1800 -> "0x1800 Generic Access Profile" ; UUID propriétaire 128 bits
-    -> tronqué (ou complet avec --all).
+    0x1800 -> "0x1800 Generic Access Profile"; proprietary 128-bit UUID
+    -> truncated (or full with --all).
     """
     u = str(u).lower()
     if u.endswith(SIG_BASE) and u.startswith("0000"):
@@ -643,9 +643,9 @@ def uuid_label(u, show_all=False):
 
 
 def categorize_uuids(uuids):
-    """Répartit des UUID (bleak les fournit en 128 bits) par largeur SIG :
-    16 ou 32 bits (base SIG 0000...-0000-1000-8000-00805f9b34fb) ou 128 bits
-    (propriétaire). Renvoie [(largeur, label), ...], ordre préservé, sans doublon."""
+    """Splits UUIDs (bleak provides them as 128 bits) by SIG width:
+    16 or 32 bits (SIG base 0000...-0000-1000-8000-00805f9b34fb) or 128 bits
+    (proprietary). Returns [(width, label), ...], order preserved, no duplicates."""
     out = []
     for u in dict.fromkeys(str(x).lower() for x in uuids):
         if u.endswith(SIG_BASE):
@@ -659,72 +659,72 @@ def categorize_uuids(uuids):
     return out
 
 
-# ------------------------------------------- descripteurs GATT (audit niveau desc.)
+# ------------------------------------------- GATT descriptors (desc.-level audit)
 
-# Types du Characteristic Presentation Format (0x2904) ; sous-ensemble courant.
+# Characteristic Presentation Format types (0x2904); common subset.
 PRES_FORMAT_TYPES = {
     0x01: "boolean", 0x04: "uint8", 0x06: "uint16", 0x08: "uint32", 0x0A: "uint48",
     0x0C: "uint64", 0x0E: "sint8", 0x10: "sint16", 0x12: "sint32", 0x14: "sint64",
     0x19: "utf8s", 0x1A: "utf16s", 0x25: "float32", 0x26: "float64",
 }
 
-# Namespace du champ Description (0x2904). Seul le SIG est publiquement défini.
+# Namespace of the Description field (0x2904). Only the SIG is publicly defined.
 PRES_FORMAT_NS = {0x01: "Bluetooth SIG"}
 
 
 def _sig16_name(code):
-    """Nom SIG d'un UUID 16 bits (ex. une unité GATT 0x27xx), ou None si inconnu.
-    Résolu via la table de bleak — aucune valeur codée en dur ici."""
+    """SIG name of a 16-bit UUID (e.g. a GATT unit 0x27xx), or None if unknown.
+    Resolved via bleak's table — no hardcoded values here."""
     name = uuidstr_to_str(f"0000{code:04x}{SIG_BASE}")
     return name if name and name != "Unknown" else None
 
 
 def decode_cccd(raw):
-    """Client Characteristic Configuration (0x2902) : bit0 = notif, bit1 = indic."""
+    """Client Characteristic Configuration (0x2902): bit0 = notif, bit1 = indic."""
     if not raw:
-        return "vide"
+        return "empty"
     v = int.from_bytes(raw[:2], "little")
     bits = []
     if v & 0x0001:
         bits.append("notifications ON")
     if v & 0x0002:
         bits.append("indications ON")
-    return ", ".join(bits) if bits else "désactivé (off)"
+    return ", ".join(bits) if bits else "disabled (off)"
 
 
 def decode_presentation_format(raw):
-    """Characteristic Presentation Format (0x2904) : 7 octets
-    (format, exposant signé, unité, namespace, description).
+    """Characteristic Presentation Format (0x2904): 7 bytes
+    (format, signed exponent, unit, namespace, description).
 
-    L'unité est un UUID 16 bits SIG (0x27xx) résolu en nom lisible ; le namespace
-    0x01 = Bluetooth SIG. Le champ Description est une énumération propre au
-    namespace (0x0000 = sans objet) ; pour le SIG les autres codes sont laissés
-    en hexa (table « GATT Namespace Descriptors » de l'Assigned Numbers)."""
+    The unit is a 16-bit SIG UUID (0x27xx) resolved into a readable name; namespace
+    0x01 = Bluetooth SIG. The Description field is an enumeration specific to the
+    namespace (0x0000 = not applicable); for the SIG the other codes are left
+    in hex ("GATT Namespace Descriptors" table of the Assigned Numbers)."""
     if len(raw) < 7:
-        return f"incomplet ({raw.hex()})"
+        return f"incomplete ({raw.hex()})"
     fmt = raw[0]
     exp = int.from_bytes(raw[1:2], "little", signed=True)
     unit = int.from_bytes(raw[2:4], "little")
     ns = raw[4]
     desc = int.from_bytes(raw[5:7], "little")
     if unit == 0x0000:
-        unit_txt = "0x0000 (aucune)"
+        unit_txt = "0x0000 (none)"
     else:
         unit_name = _sig16_name(unit)
         unit_txt = f"0x{unit:04x}" + (f" {unit_name}" if unit_name else "")
     ns_txt = f"0x{ns:02x}" + (f" {PRES_FORMAT_NS[ns]}" if ns in PRES_FORMAT_NS else "")
     if desc == 0x0000:
-        desc_txt = "0x0000 (sans objet)"
+        desc_txt = "0x0000 (not applicable)"
     elif ns == 0x01:
-        desc_txt = f"0x{desc:04x} (description SIG — cf. Assigned Numbers)"
+        desc_txt = f"0x{desc:04x} (SIG description — cf. Assigned Numbers)"
     else:
         desc_txt = f"0x{desc:04x}"
-    return (f"type={PRES_FORMAT_TYPES.get(fmt, f'0x{fmt:02x}')}, exposant={exp}, "
-            f"unité={unit_txt}, namespace={ns_txt}, description={desc_txt}")
+    return (f"type={PRES_FORMAT_TYPES.get(fmt, f'0x{fmt:02x}')}, exponent={exp}, "
+            f"unit={unit_txt}, namespace={ns_txt}, description={desc_txt}")
 
 
 def decode_ext_properties(raw):
-    """Characteristic Extended Properties (0x2900) : bit0 = reliable-write,
+    """Characteristic Extended Properties (0x2900): bit0 = reliable-write,
     bit1 = writable-auxiliaries."""
     v = int.from_bytes(raw[:2], "little") if raw else 0
     bits = []
@@ -732,17 +732,17 @@ def decode_ext_properties(raw):
         bits.append("reliable-write")
     if v & 0x0002:
         bits.append("writable-auxiliaries")
-    return ", ".join(bits) or "aucune"
+    return ", ".join(bits) or "none"
 
 
 def _desc_short(uuid):
-    """UUID 16 bits d'un descripteur SIG (ex. '2902'), ou None si propriétaire."""
+    """16-bit UUID of a SIG descriptor (e.g. '2902'), or None if proprietary."""
     u = str(uuid).lower()
     return u[4:8] if (u.endswith(SIG_BASE) and u.startswith("0000")) else None
 
 
 def decode_descriptor(uuid, raw):
-    """Décode un descripteur GATT bien connu en texte lisible ; sinon hex/texte."""
+    """Decodes a well-known GATT descriptor into readable text; otherwise hex/text."""
     short = _desc_short(uuid)
     if short == "2902":
         return f"CCCD → {decode_cccd(raw)}"
@@ -755,7 +755,7 @@ def decode_descriptor(uuid, raw):
     return fmt_value(raw)
 
 
-# propriété bleak -> lettre ; chaque lettre a sa position fixe dans la colonne
+# bleak property -> letter; each letter has a fixed position in the column
 PROP_ABBR = {
     "read": "R", "write": "W", "write-without-response": "w", "notify": "N",
     "indicate": "I", "broadcast": "B", "authenticated-signed-writes": "S",
@@ -764,12 +764,12 @@ PROP_ABBR = {
 
 
 def fit_last_column(table, headers):
-    """Tronque la dernière colonne pour que le tableau tienne dans le terminal."""
+    """Truncates the last column so the table fits in the terminal."""
     term = shutil.get_terminal_size(fallback=(200, 24)).columns
     ncols = len(headers)
     widths = [max(len(line) for row in table + [headers] for line in str(row[i]).split("\n"))
               for i in range(ncols - 1)]
-    # bordure "│ x " par colonne + "│" final ; padding tabulate désactivé (MIN_PADDING = 0)
+    # "│ x " border per column + trailing "│"; tabulate padding disabled (MIN_PADDING = 0)
     room = max(20, term - sum(widths) - 3 * ncols - 2)
     for row in table:
         v = str(row[-1])
@@ -781,8 +781,8 @@ async def show_info(client, show_all=False, show_desc=False, compact=False):
     def short(u):
         return uuid_label(u, show_all)
 
-    rows = []  # (service, carac, handle, handle gatttool, propriétés, valeur)
-    # Tri par handle : la découverte bleak ne garantit aucun ordre.
+    rows = []  # (service, char, handle, gatttool handle, properties, value)
+    # Sort by handle: bleak discovery guarantees no order.
     for svc in sorted(client.services, key=lambda s: s.handle):
         first = True
         for char in sorted(svc.characteristics, key=lambda c: c.handle):
@@ -791,7 +791,7 @@ async def show_info(client, show_all=False, show_desc=False, compact=False):
                 try:
                     value = fmt_value(await client.read_gatt_char(char))
                 except Exception as e:
-                    value = f"[Erreur] {e}"
+                    value = f"[Error] {e}"
             rows.append((short(svc.uuid) if first else "", short(char.uuid),
                          f"0x{char.handle:04x}", f"0x{char.handle + 1:04x}",
                          set(char.properties), value))
@@ -801,60 +801,60 @@ async def show_info(client, show_all=False, show_desc=False, compact=False):
                     try:
                         dval = fmt_value(await client.read_gatt_descriptor(desc.handle))
                     except Exception as e:
-                        dval = f"[Erreur] {e}"
+                        dval = f"[Error] {e}"
                     rows.append(("", f" └ {short(desc.uuid)}", f"0x{desc.handle:04x}",
                                  f"0x{desc.handle:04x}", set(), dval))
 
-    # une seule colonne : une position fixe par propriété présente sur
-    # l'appareil, pour que les lettres s'alignent (R W / RW N / R  I ...)
+    # single column: a fixed position per property present on the
+    # device, so the letters line up (R W / RW N / R  I ...)
     present = set().union(*(r[4] for r in rows)) if rows else set()
     props = [p for p in PROP_ABBR if p in present]
     def cell(ps):
         s = " ".join(PROP_ABBR[p] if p in ps else " " for p in props)
         return s if s.strip() else ""
     table = [[*r[:4], cell(r[4]), r[5]] for r in rows]
-    headers = ["Service", "Caractéristique", "Handle", "val.≈+1", "Props", "Valeur"]
+    headers = ["Service", "Characteristic", "Handle", "val.≈+1", "Props", "Value"]
     if not show_all:
         fit_last_column(table, headers)
     tabulate_module.MIN_PADDING = 0
     tabulate_module.PRESERVE_WHITESPACE = True
     print(tabulate(table, headers=headers, tablefmt="rounded_outline" if compact else "rounded_grid"))
-    print("Props : " + "  ".join(f"{PROP_ABBR[p]}={p}" for p in props))
-    print("val.≈+1 : handle de valeur supposé (déclaration+1), à vérifier — l'outil accepte "
-          "les deux numéros (voir « Handle » ci-dessus).")
+    print("Props: " + "  ".join(f"{PROP_ABBR[p]}={p}" for p in props))
+    print("val.≈+1: assumed value handle (declaration+1), to be verified — the tool accepts "
+          "both numbers (see 'Handle' above).")
     if not show_all:
-        print("Valeurs tronquées à la largeur du terminal : --all pour tout afficher.")
+        print("Values truncated to the terminal width: --all to show everything.")
 
 
 async def _raw_read_handle(client, h):
-    """Lecture ATT brute d'un handle par son numéro (bluepy : readCharacteristic).
-    Contourne la découverte GATT -> lit n'importe quel handle, même caché.
-    Renvoie (data|None, err_info|None). err_info = classify_att(...) si refus."""
+    """Raw ATT read of a handle by its number (bluepy: readCharacteristic).
+    Bypasses GATT discovery -> reads any handle, even a hidden one.
+    Returns (data|None, err_info|None). err_info = classify_att(...) on refusal."""
     try:
         return bytes(await client.read_gatt_descriptor(h)), None
-    except Exception as e:  # noqa: BLE001 — bluepy lève btle.BTLEException (hors BleakError)
+    except Exception as e:  # noqa: BLE001 — bluepy raises btle.BTLEException (not a BleakError)
         return None, classify_att(e, "read")
 
 
 def _explain_raw_attribute(client, handle, data):
-    """Affiche les lignes d'explication (-v) de l'attribut lu en brut.
+    """Prints the explanation lines (-v) of the raw-read attribute.
 
-    Renvoie le handle de valeur à suivre si `data` est une déclaration de
-    caractéristique cohérente (0x2803 pointant vers handle+1), sinon None.
+    Returns the value handle to follow if `data` is a consistent characteristic
+    declaration (0x2803 pointing to handle+1), otherwise None.
 
-    Rappel : une lecture ATT ne renvoie QUE la valeur, jamais le type (l'UUID).
-    Pour savoir qu'un handle est un CCCD (0x2902) ou un autre descripteur, et à
-    quelle caractéristique il se rattache, on interroge donc la table GATT
-    découverte à la connexion (Find Information) — pas les octets lus. Le
-    rattachement CCCD -> caractéristique est purement positionnel dans GATT."""
-    # 1) déclaration de caractéristique (0x2803) : détectée sur la forme + pointeur.
+    Reminder: an ATT read returns ONLY the value, never the type (the UUID).
+    To know that a handle is a CCCD (0x2902) or another descriptor, and which
+    characteristic it belongs to, we therefore query the GATT table
+    discovered at connection time (Find Information) — not the read bytes. The
+    CCCD -> characteristic binding is purely positional in GATT."""
+    # 1) characteristic declaration (0x2803): detected from shape + pointer.
     decl = _decode_char_declaration(data)
     if decl and decl[1] == handle + 1:
         props, vhandle, uuid, letters = decl
-        print(f"  └─ déclaration 0x2803 : caractéristique {uuid}, "
-              f"props {'/'.join(letters) or '—'}, valeur à 0x{vhandle:04x}.")
+        print(f"  └─ declaration 0x2803: characteristic {uuid}, "
+              f"props {'/'.join(letters) or '—'}, value at 0x{vhandle:04x}.")
         return vhandle
-    # 2) descripteur connu via la table GATT (le type vient de la table, pas du read).
+    # 2) known descriptor via the GATT table (the type comes from the table, not the read).
     desc = None
     services = getattr(client, "services", None)
     if services is not None:
@@ -870,55 +870,55 @@ def _explain_raw_attribute(client, handle, data):
                 parent = services.get_characteristic(phandle)
             except Exception:  # noqa: BLE001
                 parent = None
-        ptxt = (f" de la caractéristique {uuid_label(parent.uuid)} (@0x{parent.handle:04x})"
+        ptxt = (f" of characteristic {uuid_label(parent.uuid)} (@0x{parent.handle:04x})"
                 if parent is not None else "")
-        if _desc_short(desc.uuid) == "2902":  # CCCD : on décode aussi la valeur (2 octets)
+        if _desc_short(desc.uuid) == "2902":  # CCCD: we also decode the value (2 bytes)
             print(f"  └─ CCCD (0x2902){ptxt}.")
-            print(f"     valeur = {decode_cccd(data)} "
-                  f"(01 00 = notif, 02 00 = indic, 03 00 = les deux, 00 00 = off).")
+            print(f"     value = {decode_cccd(data)} "
+                  f"(01 00 = notif, 02 00 = indic, 03 00 = both, 00 00 = off).")
         else:
-            print(f"  └─ descripteur {uuid_label(desc.uuid)}{ptxt}.")
+            print(f"  └─ descriptor {uuid_label(desc.uuid)}{ptxt}.")
         return None
-    # 3) handle hors table (caché) : le type n'est pas connu depuis une lecture brute.
+    # 3) handle outside the table (hidden): the type is not known from a raw read.
     if len(data) == 2:
-        print("  └─ 2 octets : peut-être un CCCD, mais le type n'est pas confirmé — "
-              "une lecture ATT ne renvoie pas l'UUID (énumère avec « info » ou Find Information).")
+        print("  └─ 2 bytes: maybe a CCCD, but the type is not confirmed — "
+              "an ATT read does not return the UUID (enumerate with 'info' or Find Information).")
     return None
 
 
 async def read_raw(client, handle, follow=True, _depth=0, verbose=False):
-    """Lit un handle en BRUT et affiche sa valeur.
+    """Reads a handle RAW and displays its value.
 
-    Par défaut : affiche seulement la valeur du handle demandé. Avec
-    verbose=True (-v), ajoute le décodage de l'attribut : déclaration de
-    caractéristique (0x2803) suivie de la lecture de la valeur pointée, ou
-    descripteur connu (CCCD 0x2902 et sa caractéristique, etc.)."""
+    By default: displays only the value of the requested handle. With
+    verbose=True (-v), adds the attribute decoding: characteristic
+    declaration (0x2803) followed by reading the pointed value, or
+    a known descriptor (CCCD 0x2902 and its characteristic, etc.)."""
     data, err = await _raw_read_handle(client, handle)
     if err is not None:
         if err["code"] is not None:
             print(f"0x{handle:04x} : {err['name']} (0x{err['code']:02x}) — "
-                  f"l'attribut existe mais refuse la lecture.")
+                  f"the attribute exists but refuses the read.")
         else:
-            print(f"0x{handle:04x} : lecture impossible ({err['error']}).")
+            print(f"0x{handle:04x} : read failed ({err['error']}).")
         return
     print(f"0x{handle:04x} : {read_display(data)}")
     if not verbose:
         return
     vhandle = _explain_raw_attribute(client, handle, data)
-    if vhandle is not None and follow and _depth == 0:  # suivre le pointeur de déclaration
-        print(f"  → lecture de la valeur à 0x{vhandle:04x} :")
+    if vhandle is not None and follow and _depth == 0:  # follow the declaration pointer
+        print(f"  → reading the value at 0x{vhandle:04x} :")
         await read_raw(client, vhandle, follow=False, _depth=1, verbose=True)
 
 
 async def read_char(client, handle, uuid, count=1, raw=False, verbose=False):
     if raw:
         if handle is None:
-            print("[ERREUR] --brut exige un handle (positionnel ou --hex), pas --uuid.")
+            print("[ERROR] --raw requires a handle (positional or --hex), not --uuid.")
             return
         await read_raw(client, handle, verbose=verbose)
         return
     if verbose:
-        print("[INFO] -v n'ajoute du détail qu'avec --brut (lecture ATT brute).")
+        print("[INFO] -v only adds detail with --raw (raw ATT read).")
     kind, obj = resolve(client, handle, uuid)
 
     async def read_once():
@@ -930,7 +930,7 @@ async def read_char(client, handle, uuid, count=1, raw=False, verbose=False):
         print(read_display(await read_once()))
         return
 
-    # N lectures sur la même connexion ; on signale chaque changement de valeur
+    # N reads on the same connection; we report each value change
     t0 = time.monotonic()
     previous = None
     for i in range(1, count + 1):
@@ -938,12 +938,12 @@ async def read_char(client, handle, uuid, count=1, raw=False, verbose=False):
         if text != previous:
             if previous is not None:
                 print(" " * 40, end="\r")
-            print(f"Lecture {i} : {text}", flush=True)
+            print(f"Read {i} : {text}", flush=True)
             previous = text
         if i % 25 == 0 and i < count:
             print(f"  ... {i}/{count}", end="\r", flush=True)
     print(" " * 40, end="\r")
-    print(f"{count} lectures en {time.monotonic() - t0:.1f}s. Dernière valeur : {previous}")
+    print(f"{count} reads in {time.monotonic() - t0:.1f}s. Last value: {previous}")
 
 
 async def wait_notifications(client, char, duration):
@@ -952,23 +952,23 @@ async def wait_notifications(client, char, duration):
 
     props = char.properties
     if "notify" not in props and "indicate" not in props:
-        reason = f"n'annonce ni notify ni indicate ({','.join(props)})"
+        reason = f"announces neither notify nor indicate ({','.join(props)})"
     elif not any(str(d.uuid).lower().startswith("00002902") for d in char.descriptors):
-        # notify/indicate annoncé, mais pas de CCCD (0x2902) où écrire l'abonnement
-        reason = f"annonce {','.join(props)} mais n'a pas de CCCD (0x2902)"
+        # notify/indicate announced, but no CCCD (0x2902) to write the subscription
+        reason = f"announces {','.join(props)} but has no CCCD (0x2902)"
     else:
         await client.start_notify(char, handler)
         return True
 
     if getattr(client, "accepts_unsolicited", False):
-        # bluepy : rien à écrire, mais les notifications reçues sont transmises quand même
-        print(f"[INFO] 0x{char.handle:04x} {reason} : pas d'abonnement possible, "
-              "écoute des notifications non sollicitées (bluepy).")
+        # bluepy: nothing to write, but received notifications are forwarded anyway
+        print(f"[INFO] 0x{char.handle:04x} {reason}: no subscription possible, "
+              "listening for unsolicited notifications (bluepy).")
         await client.start_notify(char, handler, enable_cccd=False)
         return True
-    print(f"[ATTENTION] 0x{char.handle:04x} {reason} : impossible de s'y abonner. "
-          "Le système ignore les notifications non sollicitées "
-          "(sous Linux : --backend bluepy, ou gatttool --listen).")
+    print(f"[WARNING] 0x{char.handle:04x} {reason}: cannot subscribe to it. "
+          "The system ignores unsolicited notifications "
+          "(on Linux: --backend bluepy, or gatttool --listen).")
     return False
 
 
@@ -978,7 +978,7 @@ async def listen_loop(duration):
     else:
         while True:
             await asyncio.sleep(5)
-            print("⏳ En attente...", flush=True)
+            print("⏳ Waiting...", flush=True)
 
 
 async def write_char(client, handle, uuid, data, hex_data=False, listen=False,
@@ -988,23 +988,23 @@ async def write_char(client, handle, uuid, data, hex_data=False, listen=False,
 
     subscribed = False
     if listen:
-        # s'abonner AVANT d'écrire, sinon on rate la notification
+        # subscribe BEFORE writing, otherwise we miss the notification
         target = notify_target(client, kind, obj)
         try:
             subscribed = await wait_notifications(client, target, duration)
         except Exception as e:
-            print(f"[ATTENTION] abonnement impossible : {e}")
+            print(f"[WARNING] subscription failed: {e}")
 
     if kind == "desc":
         await client.write_gatt_descriptor(obj.handle, value)
     else:
         await client.write_gatt_char(obj, value, response=not no_response)
-    print("Écriture réussie.")
+    print("Write succeeded.")
 
     if subscribed:
         target = notify_target(client, kind, obj)
-        print(f"📡 Écoute des notifications de 0x{target.handle:04x}... "
-              f"({f'{duration:g}s' if duration > 0 else 'Ctrl+C pour quitter'})", flush=True)
+        print(f"📡 Listening for notifications from 0x{target.handle:04x}... "
+              f"({f'{duration:g}s' if duration > 0 else 'Ctrl+C to quit'})", flush=True)
         try:
             await listen_loop(duration)
         finally:
@@ -1012,18 +1012,18 @@ async def write_char(client, handle, uuid, data, hex_data=False, listen=False,
 
 
 async def listen(client, handles, uuids, duration=0):
-    """Écoute les notifications/indications de UNE ou PLUSIEURS caractéristiques
-    sur une seule connexion. Chaque notification est préfixée de son handle."""
+    """Listens for notifications/indications from ONE or MORE characteristics
+    on a single connection. Each notification is prefixed with its handle."""
     specs = [(h, None) for h in (handles or [])] + [(None, u) for u in (uuids or [])]
     if not specs:
-        print("[ERROR] Indiquez au moins un handle (ex : listen <mac> 0x3f 0x47) ou --uuid.")
+        print("[ERROR] Provide at least one handle (e.g. listen <mac> 0x3f 0x47) or --uuid.")
         return
     targets, seen = [], set()
     for h, u in specs:
         try:
             kind, obj = resolve(client, h, u)
         except BleakError as e:
-            print(f"[ATTENTION] cible {h if h is not None else u} introuvable : {e}")
+            print(f"[WARNING] target {h if h is not None else u} not found: {e}")
             continue
         char = notify_target(client, kind, obj)
         if char.handle not in seen:
@@ -1036,14 +1036,14 @@ async def listen(client, handles, uuids, duration=0):
             if await wait_notifications(client, char, duration):
                 subscribed.append(char)
         except Exception as e:  # noqa: BLE001
-            print(f"[ATTENTION] abonnement 0x{char.handle:04x} impossible : {e}")
+            print(f"[WARNING] subscription to 0x{char.handle:04x} failed: {e}")
     if not subscribed:
-        print("Aucun abonnement actif.")
+        print("No active subscription.")
         return
 
     hs = ", ".join(f"0x{c.handle:04x}" for c in subscribed)
-    print(f"📡 Écoute de {len(subscribed)} caractéristique(s) : {hs}... "
-          f"({f'{duration:g}s' if duration > 0 else 'Ctrl+C pour quitter'})", flush=True)
+    print(f"📡 Listening to {len(subscribed)} characteristic(s): {hs}... "
+          f"({f'{duration:g}s' if duration > 0 else 'Ctrl+C to quit'})", flush=True)
     try:
         await listen_loop(duration)
     finally:
@@ -1052,17 +1052,17 @@ async def listen(client, handles, uuids, duration=0):
 
 
 def parse_range(value: str):
-    """'0-255', '0x00-0xff' ou '10' -> (début, fin) inclus."""
+    """'0-255', '0x00-0xff' or '10' -> (start, end) inclusive."""
     a, _, b = value.partition("-")
     start = int(a, 0)
     end = int(b, 0) if b else start
     if start < 0 or end < start:
-        raise argparse.ArgumentTypeError(f"plage invalide : {value}")
+        raise argparse.ArgumentTypeError(f"invalid range: {value}")
     return start, end
 
 
 def brute_payloads(rng, width, wordlist, hex_data):
-    """Génère (libellé, octets) à essayer."""
+    """Generates (label, bytes) to try."""
     if wordlist:
         with open(wordlist, encoding="utf-8") as f:
             for line in f:
@@ -1072,16 +1072,16 @@ def brute_payloads(rng, width, wordlist, hex_data):
         return
     start, end = rng
     if end >= 256 ** width:
-        raise ValueError(f"fin de plage 0x{end:x} trop grande pour {width} octet(s) (--bytes)")
+        raise ValueError(f"range end 0x{end:x} too large for {width} byte(s) (--bytes)")
     for i in range(start, end + 1):
         yield f"0x{i:0{width * 2}x}", i.to_bytes(width, "big")
 
 
 async def brute(client, handle, uuid, rng=(0, 255), width=1, wordlist=None, hex_data=False,
                 check=None, match=None, no_response=False, delay=0.0, stop=False, quiet=False):
-    """Écrit chaque valeur, relit après chacune et affiche ce qui se passe pour toutes."""
+    """Writes each value, reads back after each one and shows what happens for all of them."""
     if not wordlist and rng[1] >= 256 ** width:
-        raise ValueError(f"fin de plage 0x{rng[1]:x} trop grande pour {width} octet(s) (--bytes)")
+        raise ValueError(f"range end 0x{rng[1]:x} too large for {width} byte(s) (--bytes)")
     kind, obj = resolve(client, handle, uuid)
     ckind, cobj = resolve(client, check, None) if check is not None else (kind, obj)
 
@@ -1098,14 +1098,14 @@ async def brute(client, handle, uuid, rng=(0, 255), width=1, wordlist=None, hex_
 
     pattern = re.compile(match) if match else None
     previous = fmt_value(await read_back())
-    print(f"Valeur initiale de 0x{cobj.handle:04x} : {previous}")
-    print("Légende : ★ = réponse différente de la précédente"
-          + (f", ✅ = matche /{match}/" if pattern else "")
-          + (" | arrêt au premier " + ("match" if pattern else "changement") if stop else ""),
+    print(f"Initial value of 0x{cobj.handle:04x} : {previous}")
+    print("Legend: ★ = response different from the previous one"
+          + (f", ✅ = matches /{match}/" if pattern else "")
+          + (" | stop at first " + ("match" if pattern else "change") if stop else ""),
           flush=True)
 
     t0 = time.monotonic()
-    results = {}  # réponse -> liste des valeurs essayées qui l'ont produite
+    results = {}  # response -> list of tried values that produced it
     tried = 0
     for label, value in brute_payloads(rng, width, wordlist, hex_data):
         try:
@@ -1115,9 +1115,9 @@ async def brute(client, handle, uuid, rng=(0, 255), width=1, wordlist=None, hex_
             text = fmt_value(await read_back())
         except BLE_ERRORS as e:
             if not client.is_connected:
-                print(f"[ERREUR] connexion perdue après {tried} essais ({label}).")
+                print(f"[ERROR] connection lost after {tried} tries ({label}).")
                 break
-            text = f"[ERREUR] {e}"
+            text = f"[ERROR] {e}"
         tried += 1
         results.setdefault(text, []).append(label)
         changed = text != previous
@@ -1129,18 +1129,18 @@ async def brute(client, handle, uuid, rng=(0, 255), width=1, wordlist=None, hex_
         if stop and (hit if pattern else changed):
             break
 
-    print(f"\n{tried} essais en {time.monotonic() - t0:.1f}s, "
-          f"{len(results)} réponse(s) différente(s) :")
+    print(f"\n{tried} tries in {time.monotonic() - t0:.1f}s, "
+          f"{len(results)} different response(s):")
     rows = []
     for text, labels in sorted(results.items(), key=lambda kv: len(kv[1])):
         shown = ", ".join(labels[:6]) + (f", … (+{len(labels) - 6})" if len(labels) > 6 else "")
         rows.append([len(labels), shown, text])
-    print(tabulate(rows, headers=["Nb", "Valeurs envoyées", "Réponse"], tablefmt="rounded_outline",
+    print(tabulate(rows, headers=["Count", "Values sent", "Response"], tablefmt="rounded_outline",
                    disable_numparse=True))
 
 
 def _length_candidates(mtu, att_single, cur, max_len):
-    """Longueurs d'écriture à sonder aux bornes (dédupliquées, triées, bornées)."""
+    """Write lengths to probe at the boundaries (deduplicated, sorted, bounded)."""
     cands = {0, 1, 2, 20, att_single, att_single + 1, mtu, 244, 512, 513}
     if cur is not None:
         cands.update({cur, cur + 1})
@@ -1150,26 +1150,26 @@ def _length_candidates(mtu, att_single, cur, max_len):
 def _length_note(n, mtu, att_single, cur):
     notes = []
     if n == 0:
-        notes.append("écriture vide")
+        notes.append("empty write")
     if cur is not None and n == cur:
-        notes.append("longueur actuelle")
+        notes.append("current length")
     if n == att_single:
-        notes.append("max 1 paquet ATT (MTU-3)")
+        notes.append("max 1 ATT packet (MTU-3)")
     elif n == att_single + 1:
-        notes.append("1er octet en long-write")
+        notes.append("1st byte into long-write")
     if n == mtu:
         notes.append("= MTU")
     if n == 512:
-        notes.append("max attribut BLE")
+        notes.append("max BLE attribute")
     elif n > 512:
-        notes.append("> max attribut (512)")
+        notes.append("> max attribute (512)")
     return ", ".join(notes)
 
 
 async def brute_lengths(client, handle, uuid, no_response=False, delay=0.0, max_len=513):
-    """Sonde la robustesse d'une écriture en variant la LONGUEUR du payload
-    (0, 1, MTU-3, >MTU, 512, 513…) plutôt que la valeur. Détecte les erreurs
-    ATT par longueur et un crash/déconnexion éventuel de l'appareil."""
+    """Probes the robustness of a write by varying the LENGTH of the payload
+    (0, 1, MTU-3, >MTU, 512, 513…) rather than the value. Detects ATT errors
+    by length and a possible crash/disconnection of the device."""
     kind, obj = resolve(client, handle, uuid)
     mtu = getattr(client, "mtu_size", 23) or 23
     att_single = max(mtu - 3, 1)
@@ -1189,49 +1189,49 @@ async def brute_lengths(client, handle, uuid, no_response=False, delay=0.0, max_
     with contextlib.suppress(Exception):
         cur = await read_len()
     target = f"0x{obj.handle:04x}"
-    print(f"Test de bornes de longueur sur {target} (MTU {mtu}, max 1 paquet ATT = "
-          f"{att_single} o){' — valeur actuelle : ' + str(cur) + ' o' if cur is not None else ''}")
-    print("⚠️ Écriture réelle : ne vise qu'un handle sûr (ex. 0x2b submit), jamais un flag.\n")
+    print(f"Length boundary test on {target} (MTU {mtu}, max 1 ATT packet = "
+          f"{att_single} b){' — current value: ' + str(cur) + ' b' if cur is not None else ''}")
+    print("⚠️ Real write: only target a safe handle (e.g. 0x2b submit), never a flag.\n")
 
     rows, crashed = [], False
     for n in _length_candidates(mtu, att_single, cur, max_len):
-        payload = bytes((0x41 + (i % 26)) for i in range(n))  # motif ABC… visible
+        payload = bytes((0x41 + (i % 26)) for i in range(n))  # visible ABC… pattern
         note = _length_note(n, mtu, att_single, cur)
         try:
             await write(payload)
-            status = "✓ accepté"
+            status = "✓ accepted"
         except BLE_ERRORS as e:
             if not client.is_connected:
-                rows.append([n, note, "💥 DÉCONNEXION (crash probable)"])
+                rows.append([n, note, "💥 DISCONNECTED (likely crash)"])
                 crashed = True
                 break
             info = classify_att(e, "write")
             status = (f"✗ 0x{info['code']:02x} {info['name']}" if info["code"] is not None
                       else f"✗ {str(e)[:40]}")
         if not client.is_connected:
-            rows.append([n, note, "💥 DÉCONNEXION après écriture"])
+            rows.append([n, note, "💥 DISCONNECTED after write"])
             crashed = True
             break
         rows.append([n, note, status])
         if delay:
             await asyncio.sleep(delay)
 
-    print(tabulate(rows, headers=["Longueur (o)", "Borne", "Résultat"],
+    print(tabulate(rows, headers=["Length (b)", "Boundary", "Result"],
                    tablefmt="rounded_grid", disable_numparse=True))
     ok = sum(1 for r in rows if r[2].startswith("✓"))
-    print(f"\n{len(rows)} longueur(s) testée(s) : {ok} acceptée(s), "
-          f"{len(rows) - ok} rejetée(s)/anormale(s).")
+    print(f"\n{len(rows)} length(s) tested: {ok} accepted, "
+          f"{len(rows) - ok} rejected/abnormal.")
     if crashed:
-        print("💥 L'appareil s'est déconnecté sur une longueur donnée : dépassement de "
-              "buffer probable (le handle n'en valide pas la taille). Pense à le redémarrer.")
+        print("💥 The device disconnected on a given length: likely buffer "
+              "overflow (the handle does not validate the size). Consider restarting it.")
     else:
-        print("Aucune déconnexion : l'appareil a encaissé toutes les longueurs testées.")
+        print("No disconnection: the device withstood all tested lengths.")
 
 
 async def _probe_read(client, char):
     try:
         return {"ok": True, "value": bytes(await client.read_gatt_char(char))}
-    except Exception as e:  # noqa: BLE001 — on classe l'erreur, on ne l'avale pas
+    except Exception as e:  # noqa: BLE001 — we classify the error, we don't swallow it
         return {"ok": False, **classify_att(e, "read")}
 
 
@@ -1244,23 +1244,23 @@ async def _probe_write(client, char, payload):
 
 
 def _audit_verdict(props, r, w):
-    """Résume l'accès réel d'une caractéristique (sécurité d'abord)."""
+    """Summarizes the actual access of a characteristic (security first)."""
     for res in (r, w):
         if res and not res["ok"] and res["category"] == "secure":
-            return "secure", f"🔒 protégé — {res['name']}"
+            return "secure", f"🔒 protected — {res['name']}"
     findings = []
     if r and r["ok"]:
-        findings.append("lisible en clair" + (" (non annoncé !)" if "read" not in props else ""))
+        findings.append("readable in the clear" + (" (not announced!)" if "read" not in props else ""))
     if w and w["ok"]:
-        findings.append("INSCRIPTIBLE en clair" + (" (non annoncé !)" if "write" not in props else ""))
+        findings.append("WRITABLE in the clear" + (" (not announced!)" if "write" not in props else ""))
     if findings:
         return "open", "⚠️ " + " + ".join(findings)
     notes = []
-    for label, res in (("lecture", r), ("écriture", w)):
+    for label, res in (("read", r), ("write", w)):
         if res and not res["ok"] and res["code"] is not None:
-            notes.append(f"{label} : {res['name']}")
+            notes.append(f"{label}: {res['name']}")
         elif res and not res["ok"]:
-            notes.append(f"{label} : erreur")
+            notes.append(f"{label}: error")
     return "none", ", ".join(notes) or "—"
 
 
@@ -1273,41 +1273,41 @@ def _probe_cell(res, show_values):
         n = len(res.get("value", b""))
         if show_values and "value" in res:
             return f"✓ {fmt_value(res['value'])}"
-        return f"✓ en clair ({n} o)"
+        return f"✓ in the clear ({n} b)"
     if res["code"] is not None:
         sym = "🔒" if res["category"] == "secure" else "✗"
-        short = ATT_ERRORS[res["code"]].replace("Insufficient ", "").replace(" Not Permitted", " interdit")
+        short = ATT_ERRORS[res["code"]].replace("Insufficient ", "").replace(" Not Permitted", " Denied")
         return f"{sym} 0x{res['code']:02x} {short}"
-    return "✗ erreur"
+    return "✗ error"
 
 
-_SMP_NOTE = ("Note : le mode d'appairage exact (Just Works / Passkey, Legacy / Secure "
-             "Connections) vit dans SMP, hors de portée de bleak/bluepy — btmon ou un sniffer.")
+_SMP_NOTE = ("Note: the exact pairing method (Just Works / Passkey, Legacy / Secure "
+             "Connections) lives in SMP, out of reach of bleak/bluepy — btmon or a sniffer.")
 
 
 def _resolve_audit_chars(client, handles, uuids, as_json):
-    """Résout les caractéristiques à auditer (handles/uuids, sinon toutes)."""
+    """Resolves the characteristics to audit (handles/uuids, otherwise all)."""
     if not (handles or uuids):
-        # bleak renvoie les caractéristiques dans l'ordre de découverte (haché) ;
-        # on trie par handle croissant pour une lecture naturelle de la table.
+        # bleak returns the characteristics in discovery order (hashed);
+        # we sort by ascending handle for a natural reading of the table.
         return sorted((c for svc in client.services for c in svc.characteristics),
                       key=lambda c: c.handle)
     chars = []
-    # en --json, les [INFO] de résolution vont sur stderr pour ne pas casser le flux
+    # in --json, the resolution [INFO] lines go to stderr so as not to break the stream
     with contextlib.redirect_stdout(sys.stderr if as_json else sys.stdout):
         for h in handles or []:
             kind, obj = resolve(client, h, None)
             if kind == "char":
                 chars.append(obj)
             else:
-                print(f"[INFO] 0x{h:04x} n'est pas une caractéristique, ignoré.")
+                print(f"[INFO] 0x{h:04x} is not a characteristic, ignored.")
         for u in uuids or []:
             chars.append(resolve(client, None, u)[1])
     return chars
 
 
 async def _audit_pass(client, chars, probe_write, write_payload, show_values):
-    """Une passe de sondage sur des caractéristiques déjà résolues. Renvoie (rows, records)."""
+    """One probing pass over already-resolved characteristics. Returns (rows, records)."""
     rows, records = [], []
     for char in chars:
         props = set(char.properties)
@@ -1316,14 +1316,14 @@ async def _audit_pass(client, chars, probe_write, write_payload, show_values):
         if probe_write:
             payload = write_payload
             if payload is None and r["ok"] and r.get("value"):
-                payload = r["value"]  # réécrit la valeur lue : le moins destructif
+                payload = r["value"]  # rewrites the read value: the least destructive
             if payload is None:
-                w = {"skipped": "non testé (write-only : --probe-data)"}
+                w = {"skipped": "not tested (write-only: --probe-data)"}
             else:
                 w = await _probe_write(client, char, payload)
 
         if not client.is_connected:
-            print(f"[ERREUR] connexion perdue pendant l'audit de 0x{char.handle:04x}.")
+            print(f"[ERROR] connection lost during the audit of 0x{char.handle:04x}.")
             break
 
         sev, verdict = _audit_verdict(props, r, w if w and "skipped" not in w else None)
@@ -1342,19 +1342,19 @@ async def _audit_pass(client, chars, probe_write, write_payload, show_values):
 
 
 def _print_audit_table(rows, records, probe_write, final_note=True):
-    headers = ["Handle", "val.≈+1", "Caractéristique", "Annoncé", "Lecture", "Écriture", "Verdict"]
+    headers = ["Handle", "val.≈+1", "Characteristic", "Announced", "Read", "Write", "Verdict"]
     tabulate_module.MIN_PADDING = 0
     print(tabulate(rows, headers=headers, tablefmt="rounded_grid"))
-    print("Props : " + "  ".join(f"{PROP_ABBR[p]}={p}" for p in PROP_ABBR
+    print("Props: " + "  ".join(f"{PROP_ABBR[p]}={p}" for p in PROP_ABBR
                                   if any(PROP_ABBR[p] in row[3] for row in rows)))
-    print("val.≈+1 : handle de valeur supposé (déclaration+1), non garanti — l'outil accepte "
-          "aussi le handle « Handle ».")
+    print("val.≈+1: assumed value handle (declaration+1), not guaranteed — the tool also "
+          "accepts the 'Handle' handle.")
     opens = sum(1 for r in records if r["severity"] == "open")
     secs = sum(1 for r in records if r["severity"] == "secure")
-    print(f"\n{len(records)} caractéristique(s) : ⚠️ {opens} accessible(s) en clair, "
-          f"🔒 {secs} protégée(s) par la sécurité du lien.")
+    print(f"\n{len(records)} characteristic(s): ⚠️ {opens} accessible in the clear, "
+          f"🔒 {secs} protected by link security.")
     if final_note and not probe_write:
-        print("Lecture seule (sûr). Utilisez « audit ecriture <mac> <handle> » pour tester l'écriture.")
+        print("Read only (safe). Use 'audit write <mac> <handle>' to test writing.")
     if final_note:
         print(_SMP_NOTE)
 
@@ -1362,57 +1362,57 @@ def _print_audit_table(rows, records, probe_write, final_note=True):
 async def _probe_read_descriptor(client, desc):
     try:
         return {"ok": True, "value": bytes(await client.read_gatt_descriptor(desc.handle))}
-    except Exception as e:  # noqa: BLE001 — on classe l'erreur, on ne l'avale pas
+    except Exception as e:  # noqa: BLE001 — we classify the error, we don't swallow it
         return {"ok": False, **classify_att(e, "read")}
 
 
 async def _audit_descriptors(client, chars, hide_user_desc=False):
-    """Énumère et lit (lecture seule) les descripteurs de chaque caractéristique.
-    Décode CCCD / User Description / Presentation Format / Extended Properties.
-    Renvoie (rows, records). Les valeurs sont toujours affichées (indépendamment
-    de --values) ; seul --masquer-user-desc masque le texte ET le hex des User
-    Description (0x2901), contenu libre potentiellement sensible.
+    """Enumerates and reads (read only) the descriptors of each characteristic.
+    Decodes CCCD / User Description / Presentation Format / Extended Properties.
+    Returns (rows, records). Values are always displayed (regardless of
+    --values); only --hide-user-desc hides the text AND the hex of User
+    Descriptions (0x2901), free-form, potentially sensitive content.
 
-    Corrèle aussi le descripteur Extended Properties (0x2900) avec le bit
-    'extended-properties' (X) de la déclaration : signale X annoncé sans 0x2900,
-    et 0x2900 présent sans X annoncé."""
+    Also correlates the Extended Properties descriptor (0x2900) with the
+    'extended-properties' (X) bit of the declaration: flags X announced without 0x2900,
+    and 0x2900 present without X announced."""
     rows, records = [], []
     for char in chars:
         announces_x = "extended-properties" in set(char.properties)
         has_2900 = any(_desc_short(d.uuid) == "2900" for d in char.descriptors)
         char_name = uuid_label(char.uuid)
-        # nom + handle de la caractéristique, affiché une fois (les descripteurs
-        # suivants restent groupés dessous, colonne vide)
+        # characteristic name + handle, displayed once (the following
+        # descriptors stay grouped underneath, empty column)
         pending = f"{char_name}\n0x{char.handle:04x}"
-        # anomalie : bit X annoncé dans la déclaration mais descripteur 0x2900 absent
+        # anomaly: X bit announced in the declaration but 0x2900 descriptor absent
         if announces_x and not has_2900:
-            note = "⚠ bit 'extended-properties' (X) annoncé, mais aucun descripteur 0x2900"
-            rows.append([pending, "—", "0x2900 (attendu)", "✗ absent", note])
+            note = "⚠ 'extended-properties' (X) bit announced, but no 0x2900 descriptor"
+            rows.append([pending, "—", "0x2900 (expected)", "✗ absent", note])
             pending = ""
             records.append({"char_handle": char.handle, "char_uuid": str(char.uuid),
                             "char_name": char_name, "handle": None,
-                            "uuid": None, "name": "Extended Properties (attendu)",
+                            "uuid": None, "name": "Extended Properties (expected)",
                             "read": None, "decoded": None,
                             "anomaly": "ext_props_announced_without_2900"})
         for desc in char.descriptors:
             r = await _probe_read_descriptor(client, desc)
             if not client.is_connected:
-                print(f"[ERREUR] connexion perdue pendant la lecture des descripteurs "
-                      f"de 0x{char.handle:04x}.")
+                print(f"[ERROR] connection lost while reading the descriptors "
+                      f"of 0x{char.handle:04x}.")
                 return rows, records
             short = _desc_short(desc.uuid)
             masked = short == "2901" and hide_user_desc
             anomaly = None
             if r["ok"]:
                 if masked:
-                    decoded = f"User Description ({len(r['value'])} o) — masqué"
+                    decoded = f"User Description ({len(r['value'])} b) — masked"
                 else:
                     decoded = decode_descriptor(desc.uuid, r["value"])
-                # anomalie : 0x2900 présent mais bit X non annoncé dans la déclaration
+                # anomaly: 0x2900 present but X bit not announced in the declaration
                 if short == "2900" and not announces_x:
-                    decoded += "  ⚠ présent sans bit X annoncé"
+                    decoded += "  ⚠ present without announced X bit"
                     anomaly = "ext_props_2900_without_announced_x"
-                access = f"✓ ({len(r['value'])} o)"
+                access = f"✓ ({len(r['value'])} b)"
             else:
                 decoded = "—"
                 access = _probe_cell(r, False)
@@ -1432,18 +1432,18 @@ async def _audit_descriptors(client, chars, hide_user_desc=False):
 
 def _print_descriptor_table(rows):
     if not rows:
-        print("Aucun descripteur sur les caractéristiques auditées.")
+        print("No descriptor on the audited characteristics.")
         return
-    headers = ["Caractéristique", "Descr.", "Descripteur", "Lecture", "Valeur décodée"]
+    headers = ["Characteristic", "Descr.", "Descriptor", "Read", "Decoded value"]
     tabulate_module.MIN_PADDING = 0
     print(tabulate(rows, headers=headers, tablefmt="rounded_grid"))
-    print(f"{len(rows)} ligne(s) — CCCD, User Description, Presentation Format "
-          "(unité/namespace/description), Extended Properties décodés (lecture seule). "
-          "⚠ = incohérence bit X ↔ descripteur 0x2900.")
+    print(f"{len(rows)} row(s) — CCCD, User Description, Presentation Format "
+          "(unit/namespace/description), Extended Properties decoded (read only). "
+          "⚠ = X bit ↔ 0x2900 descriptor inconsistency.")
 
 
 def _pair_opened(recs_before, recs_after):
-    """Caractéristiques qui n'étaient pas 'open' avant et le sont devenues après appairage."""
+    """Characteristics that were not 'open' before and became so after pairing."""
     before = {r["handle"]: r for r in recs_before}
     return [ra for ra in recs_after
             if before.get(ra["handle"], {}).get("severity") != "open" and ra["severity"] == "open"]
@@ -1453,39 +1453,39 @@ def _print_pair_diff(recs_before, recs_after):
     opened = _pair_opened(recs_before, recs_after)
     print()
     if opened:
-        print(f"➡️  {len(opened)} caractéristique(s) débloquée(s) par l'appairage :")
+        print(f"➡️  {len(opened)} characteristic(s) unlocked by pairing:")
         for ra in opened:
             print(f"    0x{ra['handle']:04x} ({ra['uuid']}) → {ra['verdict']}")
     else:
-        print("➡️  Rien de plus après appairage : le lien chiffré n'a débloqué aucune "
-              "caractéristique (ou l'appairage n'a pas abouti).")
-    print("   (Toujours appairé — utilisez 'unpair' pour revenir à l'état initial.)")
+        print("➡️  Nothing more after pairing: the encrypted link unlocked no "
+              "characteristic (or pairing did not succeed).")
+    print("   (Still paired — use 'unpair' to return to the initial state.)")
 
 
-# ----- audit par niveaux d'engagement (échelle d'escalade) -----
-# Du moins intrusif (rien émis) au plus intrusif (modifie l'appareil).
-AUDIT_LEVELS = ["passif", "actif", "gatt", "sweep", "appairage", "ecriture"]
-_AUDIT_TOUT = ["passif", "actif", "gatt", "appairage"]  # 'tout' = observation bleak, sans écriture (sweep reste explicite : bluepy)
-_AUDIT_CONN = {"gatt", "sweep", "appairage", "ecriture"}  # niveaux exigeant une connexion
-_AUDIT_SCAN = {"passif", "actif"}                         # niveaux sans connexion
+# ----- audit by engagement level (escalation scale) -----
+# From least intrusive (nothing emitted) to most intrusive (modifies the device).
+AUDIT_LEVELS = ["passive", "active", "gatt", "sweep", "pairing", "write"]
+_AUDIT_TOUT = ["passive", "active", "gatt", "pairing"]  # 'all' = bleak observation, no writing (sweep stays explicit: bluepy)
+_AUDIT_CONN = {"gatt", "sweep", "pairing", "write"}  # levels requiring a connection
+_AUDIT_SCAN = {"passive", "active"}                  # levels without a connection
 
 _AUDIT_BANNERS = {
-    "passif": "🟢 PASSIF — écoute advertising (aucun paquet émis)",
-    "actif": "🟡 ACTIF — scan actif (SCAN_REQ émis, pas de connexion)",
-    "gatt": "⚡ GATT — connexion + lecture des caractéristiques (visible de l'appareil)",
-    "sweep": "🔍 SWEEP — balayage ATT brut par handle : révèle les attributs cachés (bluepy)",
-    "appairage": "🔐 APPAIRAGE — appairage SMP puis ré-audit (ce que le lien chiffré débloque)",
-    "ecriture": "✍️  ÉCRITURE — probe d'écriture encadré (modifie l'appareil)",
+    "passive": "🟢 PASSIVE — advertising listening (no packet emitted)",
+    "active": "🟡 ACTIVE — active scan (SCAN_REQ emitted, no connection)",
+    "gatt": "⚡ GATT — connection + reading the characteristics (visible to the device)",
+    "sweep": "🔍 SWEEP — raw ATT sweep by handle: reveals hidden attributes (bluepy)",
+    "pairing": "🔐 PAIRING — SMP pairing then re-audit (what the encrypted link unlocks)",
+    "write": "✍️  WRITE — scoped write probe (modifies the device)",
 }
 
 
 def parse_audit_levels(spec):
-    """'gatt' | 'passif,gatt' | 'tout' → liste ordonnée canoniquement, [] d'inconnus.
-    'tout' s'étend à passif,actif,gatt,appairage (l'écriture reste explicite)."""
+    """'gatt' | 'passive,gatt' | 'all' → canonically ordered list, [] of unknowns.
+    'all' expands to passive,active,gatt,pairing (writing stays explicit)."""
     raw = [s.strip().lower() for s in spec.split(",") if s.strip()]
     expanded = []
     for s in raw:
-        expanded.extend(_AUDIT_TOUT if s == "tout" else [s])
+        expanded.extend(_AUDIT_TOUT if s == "all" else [s])
     bad = [s for s in expanded if s not in AUDIT_LEVELS]
     if bad:
         return None, bad
@@ -1497,30 +1497,30 @@ def _audit_banner(level, as_json=False):
 
 
 def _print_bluepy_pair_help():
-    print("[INFO] Le niveau 'appairage' n'est pas disponible avec --backend bluepy : bluepy n'a "
-          "pas d'API d'appairage (SMP est géré par bluetoothd, pas exposé par bluepy).")
-    print("        Sous Linux, deux options :")
-    print("          • rester sur bleak (défaut) : il gère l'appairage nativement —")
-    print("            retirez simplement '--backend bluepy'.")
-    print("          • faire l'appairage à la main avec bluetoothctl, puis ré-auditer :")
-    print("              audit gatt <mac>               (avant : accès en clair)")
-    print("              bluetoothctl pair <mac>        (appairage ; agent requis si Passkey)")
-    print("              audit gatt <mac>               (après : ce que le lien chiffré ouvre)")
-    print("              bluetoothctl remove <mac>      (revenir à l'état non appairé)")
-    print("        BlueZ garde le bonding au niveau du démon : la prochaine connexion bluepy "
-          "profite du lien chiffré. (bluetoothctl est interactif hors Just Works.)")
+    print("[INFO] The 'pairing' level is not available with --backend bluepy: bluepy has "
+          "no pairing API (SMP is handled by bluetoothd, not exposed by bluepy).")
+    print("        On Linux, two options:")
+    print("          • stay on bleak (default): it handles pairing natively —")
+    print("            simply drop '--backend bluepy'.")
+    print("          • pair manually with bluetoothctl, then re-audit:")
+    print("              audit gatt <mac>               (before: access in the clear)")
+    print("              bluetoothctl pair <mac>        (pairing; agent required if Passkey)")
+    print("              audit gatt <mac>               (after: what the encrypted link opens)")
+    print("              bluetoothctl remove <mac>      (return to the unpaired state)")
+    print("        BlueZ keeps the bonding at the daemon level: the next bluepy connection "
+          "benefits from the encrypted link. (bluetoothctl is interactive outside Just Works.)")
 
 
-# ----- SMP via btmon (capture locale de l'appairage, sans sniffer radio) -----
+# ----- SMP via btmon (local capture of the pairing, without a radio sniffer) -----
 
 _SMP_IO_CAPS = {0x00: "DisplayOnly", 0x01: "DisplayYesNo", 0x02: "KeyboardOnly",
                 0x03: "NoInputNoOutput", 0x04: "KeyboardDisplay"}
 
 
 def _parse_smp_text(text):
-    """Parse la sortie texte de `btmon -r` : extrait les PDU SMP Pairing
-    Request/Response (IO capability, flags d'auth, taille de clé max) et détecte
-    les PDU LE Secure Connections (Public Key / DHKey Check) et un échec éventuel."""
+    """Parses the text output of `btmon -r`: extracts the SMP Pairing
+    Request/Response PDUs (IO capability, auth flags, max key size) and detects
+    the LE Secure Connections PDUs (Public Key / DHKey Check) and a possible failure."""
     def section(start, end_markers):
         i = text.find(start)
         if i < 0:
@@ -1552,12 +1552,12 @@ def _parse_smp_text(text):
 
 
 def _smp_method(req, resp, sc):
-    """Déduit la méthode d'appairage des IO capabilities + flag MITM (approx. de
-    la table d'association du cœur BT)."""
+    """Infers the pairing method from the IO capabilities + MITM flag (approx. of
+    the BT core association table)."""
     if not req["mitm"] and not resp["mitm"]:
-        return "Just Works (aucun MITM requis)"
+        return "Just Works (no MITM required)"
     if req["io"] == "NoInputNoOutput" or resp["io"] == "NoInputNoOutput":
-        return "Just Works (un côté NoInputNoOutput)"
+        return "Just Works (one side NoInputNoOutput)"
     yesno = {"DisplayYesNo", "KeyboardDisplay"}
     if sc and req["io"] in yesno and resp["io"] in yesno:
         return "Numeric Comparison"
@@ -1565,39 +1565,39 @@ def _smp_method(req, resp, sc):
 
 
 def _smp_summary(parsed):
-    """Lignes lisibles à partir d'un dict parsé par _parse_smp_text."""
+    """Readable lines from a dict parsed by _parse_smp_text."""
     req, resp = parsed["req"], parsed["resp"]
     lines = []
     if parsed["failed"]:
-        lines.append(f"⚠️ Appairage SMP échoué — {parsed['failed']}")
+        lines.append(f"⚠️ SMP pairing failed — {parsed['failed']}")
     if not req or not resp:
-        lines.append("PDU Pairing Request/Response non capturés "
-                     "(pas d'échange SMP, ou btmon n'a pas tourné au bon moment).")
+        lines.append("Pairing Request/Response PDUs not captured "
+                     "(no SMP exchange, or btmon did not run at the right moment).")
         return lines
     sc = req["sc"] and resp["sc"]
-    sc_note = " (confirmé : Public Key/DHKey vus)" if sc and (parsed["public_key"] or parsed["dhkey"]) else ""
+    sc_note = " (confirmed: Public Key/DHKey seen)" if sc and (parsed["public_key"] or parsed["dhkey"]) else ""
     keys = [k for k in (req["keysize"], resp["keysize"]) if k is not None]
-    lines.append(f"Méthode d'appairage   : {_smp_method(req, resp, sc)}")
-    lines.append(f"LE Secure Connections : {'oui' if sc else 'non (Legacy)'}{sc_note}")
-    lines.append(f"Taille de clé négociée: {min(keys)} octets" if keys else "Taille de clé         : ?")
-    lines.append(f"Bonding               : {'oui' if req['bonding'] and resp['bonding'] else 'non'}")
-    lines.append(f"IO capabilities       : initiateur={req['io']}, répondeur={resp['io']}")
+    lines.append(f"Pairing method        : {_smp_method(req, resp, sc)}")
+    lines.append(f"LE Secure Connections : {'yes' if sc else 'no (Legacy)'}{sc_note}")
+    lines.append(f"Negotiated key size   : {min(keys)} bytes" if keys else "Key size              : ?")
+    lines.append(f"Bonding               : {'yes' if req['bonding'] and resp['bonding'] else 'no'}")
+    lines.append(f"IO capabilities       : initiator={req['io']}, responder={resp['io']}")
     return lines
 
 
 async def _capture_smp(iface, pair_coro):
-    """Lance btmon pendant l'appairage (pair_coro) et parse les PDU SMP capturés
-    localement — pas de sniffer radio. btmon exige root : lancer tout l'outil en
-    `sudo` (le site-packages --user est rajouté au path pour retrouver bleak).
-    Renvoie le dict parsé, ou None. `pair_coro` est awaité exactement une fois."""
+    """Starts btmon during the pairing (pair_coro) and parses the SMP PDUs captured
+    locally — no radio sniffer. btmon requires root: run the whole tool under
+    `sudo` (the --user site-packages is added to the path to find bleak).
+    Returns the parsed dict, or None. `pair_coro` is awaited exactly once."""
     if not shutil.which("btmon"):
-        print("[INFO] --smp : btmon introuvable (paquet 'bluez'). Appairage sans capture SMP.")
+        print("[INFO] --smp: btmon not found (package 'bluez'). Pairing without SMP capture.")
         await pair_coro
         return None
     if hasattr(os, "geteuid") and os.geteuid() != 0:
-        print("[INFO] --smp : btmon exige root. Relance la commande avec sudo "
-              "(ex. « sudo python3 ble_tools.py audit appairage <mac> --smp »). "
-              "Appairage sans capture SMP.")
+        print("[INFO] --smp: btmon requires root. Re-run the command with sudo "
+              "(e.g. 'sudo python3 ble_tools.py audit pairing <mac> --smp'). "
+              "Pairing without SMP capture.")
         await pair_coro
         return None
     fd, cap = tempfile.mkstemp(prefix="ble_smp_", suffix=".btsnoop")
@@ -1608,19 +1608,19 @@ async def _capture_smp(iface, pair_coro):
             proc = subprocess.Popen(["btmon", "-i", f"hci{iface}", "-w", cap],
                                     stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
         except OSError as e:
-            print(f"[INFO] --smp : lancement de btmon impossible ({e}). Sans capture SMP.")
+            print(f"[INFO] --smp: cannot launch btmon ({e}). Without SMP capture.")
             await pair_coro
             return None
-        await asyncio.sleep(0.5)  # laisser btmon s'attacher à la socket monitor
-        if proc.poll() is not None:  # btmon a quitté aussitôt → droits insuffisants
+        await asyncio.sleep(0.5)  # let btmon attach to the monitor socket
+        if proc.poll() is not None:  # btmon exited right away -> insufficient privileges
             err = (proc.stderr.read() or b"").decode("utf-8", "replace").strip()
-            print(f"[INFO] --smp : btmon n'a pas pu capturer ({err or 'permission'}). "
-                  "Appairage sans capture SMP.")
+            print(f"[INFO] --smp: btmon could not capture ({err or 'permission'}). "
+                  "Pairing without SMP capture.")
             proc = None
             await pair_coro
             return None
         await pair_coro
-        await asyncio.sleep(0.4)  # laisser les derniers PDU s'écrire
+        await asyncio.sleep(0.4)  # let the last PDUs be written
     finally:
         if proc and proc.poll() is None:
             proc.terminate()
@@ -1633,7 +1633,7 @@ async def _capture_smp(iface, pair_coro):
         out = subprocess.run(["btmon", "-r", cap], capture_output=True, text=True, timeout=10)
         parsed = _parse_smp_text(out.stdout)
     except (OSError, subprocess.SubprocessError) as e:
-        print(f"[INFO] --smp : rendu btmon impossible ({e}).")
+        print(f"[INFO] --smp: btmon rendering failed ({e}).")
     finally:
         with contextlib.suppress(OSError):
             os.unlink(cap)
@@ -1641,13 +1641,13 @@ async def _capture_smp(iface, pair_coro):
 
 
 async def _audit_connected(client, args, levels):
-    """Exécute les niveaux qui exigent une connexion (gatt / appairage / ecriture),
-    dans l'ordre, sur la même connexion. Chaque niveau est indépendant : 'gatt' ne
-    fait que lire, 'appairage' appaire puis compare, 'ecriture' sonde l'écriture."""
+    """Runs the levels that require a connection (gatt / pairing / write),
+    in order, on the same connection. Each level is independent: 'gatt' only
+    reads, 'pairing' pairs then compares, 'write' probes writing."""
     as_json = args.json
     chars = _resolve_audit_chars(client, args.handles, args.uuid, as_json)
     if not chars:
-        print("Aucune caractéristique à auditer.", file=sys.stderr if as_json else sys.stdout)
+        print("No characteristic to audit.", file=sys.stderr if as_json else sys.stdout)
         return
     write_payload = args.probe_data.encode("utf-8") if getattr(args, "probe_data", None) else None
     results = {}
@@ -1659,39 +1659,39 @@ async def _audit_connected(client, args, levels):
             results["gatt"] = records
         else:
             _print_audit_table(rows, records, False)
-        if getattr(args, "descripteurs", False):
+        if getattr(args, "descriptors", False):
             drows, drecords = await _audit_descriptors(
-                client, chars, getattr(args, "masquer_user_desc", False))
+                client, chars, getattr(args, "hide_user_desc", False))
             if as_json:
-                results["gatt_descripteurs"] = drecords
+                results["gatt_descriptors"] = drecords
             else:
-                print("\n── descripteurs ──")
+                print("\n── descriptors ──")
                 _print_descriptor_table(drows)
 
     if "sweep" in levels:
         _audit_banner("sweep", as_json)
         if args.backend != "bluepy":
-            print("[REFUS] le niveau 'sweep' exige le backend bluepy (lecture ATT brute par "
-                  "handle, impossible via bleak/BlueZ). Relance : sudo python3 ble_tools.py "
+            print("[REFUSED] the 'sweep' level requires the bluepy backend (raw ATT read by "
+                  "handle, impossible via bleak/BlueZ). Re-run: sudo python3 ble_tools.py "
                   "audit sweep <mac>", file=sys.stderr if as_json else sys.stdout)
         else:
-            records, vides, rng = await _sweep_run(client, getattr(args, "range", None))
+            records, empty_count, rng = await _sweep_run(client, getattr(args, "range", None))
             if as_json:
-                results["sweep"] = {"attributs": records, "vides": vides, "range": list(rng)}
+                results["sweep"] = {"attributes": records, "empty": empty_count, "range": list(rng)}
             else:
-                _sweep_print(records, vides, rng)
+                _sweep_print(records, empty_count, rng)
 
-    if "appairage" in levels:
-        _audit_banner("appairage", as_json)
+    if "pairing" in levels:
+        _audit_banner("pairing", as_json)
         if args.backend == "bluepy":
             _print_bluepy_pair_help()
         else:
             if not as_json:
-                print("── audit avant appairage ──")
+                print("── audit before pairing ──")
             rows_b, recs_b = await _audit_pass(client, chars, False, None, args.values)
             if not as_json:
                 _print_audit_table(rows_b, recs_b, False, final_note=False)
-                print("\n── appairage ──")
+                print("\n── pairing ──")
             if getattr(args, "smp", False):
                 smp = await _capture_smp(
                     args.iface, pair(client, backend=args.backend, suggest_reaudit=False))
@@ -1704,14 +1704,14 @@ async def _audit_connected(client, args, levels):
                     print(f"  {ln}")
             pair_result = {}
             if not client.is_connected:
-                print("[INFO] Connexion perdue pendant l'appairage : ré-audit impossible.")
+                print("[INFO] Connection lost during pairing: re-audit impossible.")
             else:
                 if not as_json:
-                    print("\n── audit après appairage ──")
+                    print("\n── audit after pairing ──")
                 rows_a, recs_a = await _audit_pass(client, chars, False, None, args.values)
                 if as_json:
                     opened = [r["handle"] for r in _pair_opened(recs_b, recs_a)]
-                    pair_result = {"avant": recs_b, "apres": recs_a, "debloquees": opened}
+                    pair_result = {"before": recs_b, "after": recs_a, "unblocked": opened}
                 else:
                     _print_audit_table(rows_a, recs_a, False, final_note=False)
                     _print_pair_diff(recs_b, recs_a)
@@ -1720,20 +1720,20 @@ async def _audit_connected(client, args, levels):
             if as_json:
                 if smp is not None:
                     pair_result["smp"] = smp
-                results["appairage"] = pair_result
+                results["pairing"] = pair_result
 
-    if "ecriture" in levels:
-        _audit_banner("ecriture", as_json)
+    if "write" in levels:
+        _audit_banner("write", as_json)
         scoped = bool(args.handles or args.uuid)
-        if not scoped and not getattr(args, "ecrire_tout", False):
-            print("[REFUS] 'audit ecriture' sans handle écrirait sur TOUTES les caractéristiques : "
-                  "sur une cible inconnue, une écriture peut déclencher une action, un reset ou un "
-                  "passage en DFU. Indiquez les handles (ex. audit ecriture <mac> 0x2b), "
-                  "ou --ecrire-tout pour forcer.", file=sys.stderr if as_json else sys.stdout)
+        if not scoped and not getattr(args, "write_all", False):
+            print("[REFUSED] 'audit write' without a handle would write to ALL characteristics: "
+                  "on an unknown target, a write can trigger an action, a reset or a "
+                  "switch to DFU. Provide the handles (e.g. audit write <mac> 0x2b), "
+                  "or --write-all to force it.", file=sys.stderr if as_json else sys.stdout)
         else:
             rows, records = await _audit_pass(client, chars, True, write_payload, args.values)
             if as_json:
-                results["ecriture"] = records
+                results["write"] = records
             else:
                 _print_audit_table(rows, records, True)
 
@@ -1759,67 +1759,67 @@ def _json_probe(res, show_values):
 
 
 async def pair(client, backend="bleak", suggest_reaudit=True):
-    """Lance l'appairage SMP. La négociation (Just Works / Passkey / LE Secure
-    Connections) est gérée par l'appareil et le système ; on rapporte le résultat.
-    Une fois appairé, le lien est chiffré : relancer 'audit' montre ce qui devient
-    accessible. suggest_reaudit=False quand l'appelant ré-audite déjà (audit appairage)."""
+    """Starts SMP pairing. The negotiation (Just Works / Passkey / LE Secure
+    Connections) is handled by the device and the system; we report the result.
+    Once paired, the link is encrypted: re-running 'audit' shows what becomes
+    accessible. suggest_reaudit=False when the caller already re-audits (audit pairing)."""
     if backend == "bluepy":
-        print("[INFO] L'appairage n'est pas géré par le backend bluepy. Utilisez le "
-              "backend bleak (défaut), ou 'bluetoothctl pair <mac>' sous Linux.")
+        print("[INFO] Pairing is not handled by the bluepy backend. Use the "
+              "bleak backend (default), or 'bluetoothctl pair <mac>' on Linux.")
         return None
     try:
         ok = await client.pair()
     except NotImplementedError:
-        print("[INFO] Cette plateforme ne gère pas l'appairage via bleak "
-              "(essayez 'bluetoothctl' sous Linux).")
+        print("[INFO] This platform does not handle pairing via bleak "
+              "(try 'bluetoothctl' on Linux).")
         return None
-    except Exception as e:  # erreurs d'appairage très variables selon l'OS/l'appareil
-        print(f"[ÉCHEC] Appairage refusé ou impossible : {e}")
-        print("        Causes probables : l'appareil ne demande aucune sécurité "
-              "(rien à appairer — cf. « 0 protégée » à l'audit) ; il est déjà "
-              "appairé (faites 'unpair' d'abord) ; ou il attend une saisie "
-              "(Passkey) à confirmer dans la fenêtre du système.")
+    except Exception as e:  # pairing errors vary widely across OS/device
+        print(f"[FAILED] Pairing refused or impossible: {e}")
+        print("        Likely causes: the device requires no security "
+              "(nothing to pair — cf. '0 protected' in the audit); it is already "
+              "paired (run 'unpair' first); or it is waiting for an entry "
+              "(Passkey) to confirm in the system window.")
         return False
     if ok:
-        print("[OK] Appairé — le lien est maintenant chiffré." + (
-              " Relancez 'audit <mac>' pour comparer ce qui devient accessible."
+        print("[OK] Paired — the link is now encrypted." + (
+              " Re-run 'audit <mac>' to compare what becomes accessible."
               if suggest_reaudit else ""))
     else:
-        print("[INFO] Appairage non confirmé par le système "
-              "(peut-être déjà appairé, ou refusé par l'appareil).")
+        print("[INFO] Pairing not confirmed by the system "
+              "(maybe already paired, or refused by the device).")
     return bool(ok)
 
 
 async def unpair(client, backend="bleak"):
-    """Supprime l'appairage/bonding avec l'appareil."""
+    """Removes the pairing/bonding with the device."""
     if backend == "bluepy":
-        print("[INFO] Le dés-appairage n'est pas géré par le backend bluepy. Utilisez "
-              "'bluetoothctl remove <mac>' sous Linux.")
+        print("[INFO] Unpairing is not handled by the bluepy backend. Use "
+              "'bluetoothctl remove <mac>' on Linux.")
         return
     try:
         ok = await client.unpair()
     except NotImplementedError:
-        print("[INFO] Cette plateforme ne gère pas le dés-appairage via bleak "
-              "(essayez 'bluetoothctl' sous Linux).")
+        print("[INFO] This platform does not handle unpairing via bleak "
+              "(try 'bluetoothctl' on Linux).")
         return
     except Exception as e:
         msg = str(e).lower()
         if "not found" in msg or "does not exist" in msg or "no such" in msg:
-            # Appareil absent du registre de l'adaptateur = aucun bond à retirer.
-            print("[INFO] Rien à dés-appairer (appareil inconnu de l'adaptateur : "
-                  "aucun appairage existant).")
+            # Device absent from the adapter registry = no bond to remove.
+            print("[INFO] Nothing to unpair (device unknown to the adapter: "
+                  "no existing pairing).")
             return
-        print(f"[ÉCHEC] Dés-appairage impossible : {e}")
+        print(f"[FAILED] Unpairing impossible: {e}")
         return
-    print("[OK] Dés-appairé." if ok else
-          "[INFO] Rien à dés-appairer (aucun appairage existant).")
+    print("[OK] Unpaired." if ok else
+          "[INFO] Nothing to unpair (no existing pairing).")
 
 
-# ------------------------------------------------------- rapport consolidé
+# ------------------------------------------------------- consolidated report
 
 def _gatt_structure(client):
-    """Structure GATT (services / caractéristiques / descripteurs) SANS lire
-    aucune valeur : uniquement handles, UUID et propriétés annoncées."""
+    """GATT structure (services / characteristics / descriptors) WITHOUT reading
+    any value: only handles, UUIDs and announced properties."""
     services = []
     for svc in client.services:
         chars = []
@@ -1838,7 +1838,7 @@ def _gatt_structure(client):
 
 
 def _report_build(mac, adv, services_data, audit_records, mtu):
-    """Assemble le dict rapport (advertising + structure + accès)."""
+    """Assembles the report dict (advertising + structure + access)."""
     target = {"mac": mac.upper(), "name": None, "addr_type": None, "connectable": None,
               "rssi": None, "tx_power": None, "flags": None,
               "service_uuids": [], "manufacturer_data": {}, "service_data": {}}
@@ -1873,22 +1873,22 @@ def _props_letters(props):
 
 def _report_markdown(rep):
     t, s = rep["target"], rep["summary"]
-    out = [f"# Rapport BLE — {t['name'] or '<inconnu>'} ({t['mac']})",
-           f"_Généré le {rep['generated_at']} par {rep['tool']}_", "",
-           "## Appareil (advertising)", ""]
+    out = [f"# BLE Report — {t['name'] or '<unknown>'} ({t['mac']})",
+           f"_Generated on {rep['generated_at']} by {rep['tool']}_", "",
+           "## Device (advertising)", ""]
     adv_rows = [
-        ["Nom", t["name"] or "—"],
-        ["Type d'adresse", t["addr_type"] or "—"],
+        ["Name", t["name"] or "—"],
+        ["Address type", t["addr_type"] or "—"],
         ["Connectable", "—" if t["connectable"] is None else t["connectable"]],
         ["RSSI", "—" if t["rssi"] is None else f"{t['rssi']} dBm"],
         ["TX power", "—" if t["tx_power"] is None else t["tx_power"]],
         ["Flags", ", ".join(t["flags"]) if t["flags"] else "—"],
         ["Services (adv)", ", ".join(t["service_uuids"]) or "—"],
-        ["MTU négociée", s["mtu"] if s["mtu"] is not None else "—"],
+        ["Negotiated MTU", s["mtu"] if s["mtu"] is not None else "—"],
     ]
     for cid, hexd in t["manufacturer_data"].items():
         adv_rows.append([f"Manufacturer {cid} ({company_name(cid)})", hexd])
-    out += [tabulate(adv_rows, headers=["Champ", "Valeur"], tablefmt="github"), ""]
+    out += [tabulate(adv_rows, headers=["Field", "Value"], tablefmt="github"), ""]
 
     out += ["## GATT (structure)", ""]
     for svc in rep["gatt"]["services"]:
@@ -1896,55 +1896,55 @@ def _report_markdown(rep):
         rows = [[f"0x{ch['handle']:04x}", ch["name"], _props_letters(ch["properties"]),
                  ", ".join(d["name"] for d in ch["descriptors"]) or "—"]
                 for ch in svc["characteristics"]]
-        out += [tabulate(rows, headers=["Handle", "Caractéristique", "Props", "Descripteurs"],
+        out += [tabulate(rows, headers=["Handle", "Characteristic", "Props", "Descriptors"],
                          tablefmt="github"), ""]
 
-    out += ["## Audit d'accès (lecture seule)", ""]
+    out += ["## Access audit (read only)", ""]
     arows = []
     for r in rep["audit"]:
         rd = r["read"]
         if rd is None:
             acc = "—"
         elif rd["ok"]:
-            acc = f"✓ en clair ({rd['length']} o)"
+            acc = f"✓ in the clear ({rd['length']} b)"
         elif rd.get("att_code") is not None:
             acc = f"0x{rd['att_code']:02x} {rd['att_name']}"
         else:
-            acc = "erreur"
+            acc = "error"
         arows.append([f"0x{r['handle']:04x}", uuid_label(r["uuid"]),
                       _props_letters(r["properties"]), acc, r["verdict"]])
-    out += [tabulate(arows, headers=["Handle", "Caractéristique", "Annoncé", "Lecture", "Verdict"],
+    out += [tabulate(arows, headers=["Handle", "Characteristic", "Announced", "Read", "Verdict"],
                      tablefmt="github"), ""]
 
     pr = rep.get("pairing")
     if pr:
-        out += ["## Appairage (SMP)", ""]
+        out += ["## Pairing (SMP)", ""]
         if pr["paired"]:
-            out.append("- ✅ Appairage réussi — lien chiffré établi.")
+            out.append("- ✅ Pairing succeeded — encrypted link established.")
         elif pr["paired"] is False:
-            out.append("- ❌ Appairage refusé ou échoué.")
+            out.append("- ❌ Pairing refused or failed.")
         else:
-            out.append("- ⚠️ Appairage non confirmé par le système.")
+            out.append("- ⚠️ Pairing not confirmed by the system.")
         if not pr["connected_after"]:
-            out.append("- Connexion perdue pendant l'appairage (ré-audit impossible).")
+            out.append("- Connection lost during pairing (re-audit impossible).")
         if pr["unlocked"]:
-            out.append(f"- ➡️ **{len(pr['unlocked'])}** caractéristique(s) débloquée(s) "
-                       "par le lien chiffré :")
+            out.append(f"- ➡️ **{len(pr['unlocked'])}** characteristic(s) unlocked "
+                       "by the encrypted link:")
             out += [f"  - `0x{u['handle']:04x}` ({u['uuid']}) → {u['verdict']}"
                     for u in pr["unlocked"]]
         elif pr["connected_after"]:
-            out.append("- Rien de plus après appairage (aucune caractéristique débloquée).")
+            out.append("- Nothing more after pairing (no characteristic unlocked).")
         if pr.get("smp"):
-            out += ["", "**SMP (btmon) :**"] + [f"- {ln}" for ln in _smp_summary(pr["smp"])]
+            out += ["", "**SMP (btmon):**"] + [f"- {ln}" for ln in _smp_summary(pr["smp"])]
         if pr["paired"]:
-            out.append("\n> ⚠️ `--pair` a appairé l'appareil (bonding). `unpair` pour restaurer.")
+            out.append("\n> ⚠️ `--pair` paired the device (bonding). `unpair` to restore.")
         out.append("")
 
-    out += ["## Résumé", "",
-            f"- **{s['services']}** services, **{s['characteristics']}** caractéristiques",
-            f"- ⚠️ **{s['open']}** accessible(s) en clair, 🔒 **{s['secure']}** "
-            "protégée(s) par la sécurité du lien",
-            f"- MTU négociée : **{s['mtu'] if s['mtu'] is not None else '?'}**",
+    out += ["## Summary", "",
+            f"- **{s['services']}** services, **{s['characteristics']}** characteristics",
+            f"- ⚠️ **{s['open']}** accessible in the clear, 🔒 **{s['secure']}** "
+            "protected by link security",
+            f"- Negotiated MTU: **{s['mtu'] if s['mtu'] is not None else '?'}**",
             "", f"> {_SMP_NOTE}"]
     return "\n".join(out)
 
@@ -1981,36 +1981,36 @@ footer{margin-top:2rem;color:var(--muted);font-size:.8rem;border-top:1px solid v
 
 
 def _report_html(rep):
-    """Rapport autonome en HTML (CSS inline, thème clair/sombre). Reprend les
-    mêmes sections que le Markdown, enrichi (type d'adresse classifié, UUIDs par
-    largeur) et avec un code couleur sur les verdicts d'accès."""
+    """Standalone HTML report (inline CSS, light/dark theme). Reuses the
+    same sections as the Markdown, enriched (classified address type, UUIDs by
+    width) and with a color code on the access verdicts."""
     esc = html.escape
     t, s = rep["target"], rep["summary"]
-    title = f"{t['name'] or '<inconnu>'} ({t['mac']})"
-    p = [f"<!doctype html><html lang=fr><head><meta charset=utf-8>",
+    title = f"{t['name'] or '<unknown>'} ({t['mac']})"
+    p = [f"<!doctype html><html lang=en><head><meta charset=utf-8>",
          "<meta name=viewport content='width=device-width,initial-scale=1'>",
-         f"<title>Rapport BLE — {esc(title)}</title><style>{_REPORT_CSS}</style></head><body><main>",
-         f"<h1>Rapport BLE — {esc(t['name'] or '<inconnu>')}</h1>",
-         f"<p class=sub><code>{esc(t['mac'])}</code> · généré le {esc(rep['generated_at'])} "
-         f"par {esc(rep['tool'])}</p>"]
+         f"<title>BLE Report — {esc(title)}</title><style>{_REPORT_CSS}</style></head><body><main>",
+         f"<h1>BLE Report — {esc(t['name'] or '<unknown>')}</h1>",
+         f"<p class=sub><code>{esc(t['mac'])}</code> · generated on {esc(rep['generated_at'])} "
+         f"by {esc(rep['tool'])}</p>"]
 
-    # Badges de résumé
+    # Summary badges
     p.append("<div class=badges>")
     p.append(f"<div class=badge><b>{s['services']}</b>services</div>")
-    p.append(f"<div class=badge><b>{s['characteristics']}</b>caractéristiques</div>")
-    p.append(f"<div class=badge><b class=sev-open>{s['open']}</b>en clair ⚠️</div>")
-    p.append(f"<div class=badge><b class=sev-secure>{s['secure']}</b>protégées 🔒</div>")
+    p.append(f"<div class=badge><b>{s['characteristics']}</b>characteristics</div>")
+    p.append(f"<div class=badge><b class=sev-open>{s['open']}</b>in the clear ⚠️</div>")
+    p.append(f"<div class=badge><b class=sev-secure>{s['secure']}</b>protected 🔒</div>")
     p.append(f"<div class=badge><b>{s['mtu'] if s['mtu'] is not None else '?'}</b>MTU</div>")
     p.append("</div>")
 
-    # Appareil (advertising)
-    p.append("<h2>Appareil (advertising)</h2><div class=dl>")
+    # Device (advertising)
+    p.append("<h2>Device (advertising)</h2><div class=dl>")
 
     def dl(k, v):
         p.append(f"<dt>{esc(k)}</dt><dd>{v}</dd>")
 
-    dl("Nom", esc(t["name"] or "—"))
-    dl("Type d'adresse", esc(classify_address(t["mac"], t["addr_type"])))
+    dl("Name", esc(t["name"] or "—"))
+    dl("Address type", esc(classify_address(t["mac"], t["addr_type"])))
     dl("Connectable", "—" if t["connectable"] is None else esc(str(t["connectable"])))
     dl("RSSI", "—" if t["rssi"] is None else f"{t['rssi']} dBm")
     dl("TX power", "—" if t["tx_power"] is None else f"{esc(str(t['tx_power']))} dBm")
@@ -2021,7 +2021,7 @@ def _report_html(rep):
         by_w[w].append(lab)
     for w in (16, 32, 128):
         if by_w[w]:
-            uuid_groups.append(f"{w} bits : " + ", ".join(esc(x) for x in by_w[w]))
+            uuid_groups.append(f"{w} bits: " + ", ".join(esc(x) for x in by_w[w]))
     dl("Services (adv)", "<br>".join(uuid_groups) or "—")
     for cid, hexd in t["manufacturer_data"].items():
         dl(f"Manufacturer {esc(cid)} ({esc(company_name(int(cid, 16)))})", f"<code>{esc(hexd)}</code>")
@@ -2033,8 +2033,8 @@ def _report_html(rep):
     p.append("<h2>GATT (structure)</h2>")
     for svc in rep["gatt"]["services"]:
         p.append(f"<h3>{esc(svc['name'])} <code>{esc(svc['uuid'])}</code></h3>")
-        p.append("<table><thead><tr><th>Handle</th><th>Caractéristique</th>"
-                 "<th>Props</th><th>Descripteurs</th></tr></thead><tbody>")
+        p.append("<table><thead><tr><th>Handle</th><th>Characteristic</th>"
+                 "<th>Props</th><th>Descriptors</th></tr></thead><tbody>")
         for ch in svc["characteristics"]:
             desc = ", ".join(d["name"] for d in ch["descriptors"]) or "—"
             p.append(f"<tr><td><code>0x{ch['handle']:04x}</code></td><td>{esc(ch['name'])}</td>"
@@ -2042,49 +2042,49 @@ def _report_html(rep):
                      f"<td>{esc(desc)}</td></tr>")
         p.append("</tbody></table>")
 
-    # Audit d'accès
-    p.append("<h2>Audit d'accès (lecture seule)</h2>")
-    p.append("<table><thead><tr><th>Handle</th><th>Caractéristique</th><th>Annoncé</th>"
-             "<th>Lecture</th><th>Verdict</th></tr></thead><tbody>")
+    # Access audit
+    p.append("<h2>Access audit (read only)</h2>")
+    p.append("<table><thead><tr><th>Handle</th><th>Characteristic</th><th>Announced</th>"
+             "<th>Read</th><th>Verdict</th></tr></thead><tbody>")
     for r in rep["audit"]:
         rd = r["read"]
         if rd is None:
             acc = "—"
         elif rd["ok"]:
-            acc = f"✓ en clair ({rd['length']} o)"
+            acc = f"✓ in the clear ({rd['length']} b)"
         elif rd.get("att_code") is not None:
             acc = f"0x{rd['att_code']:02x} {rd['att_name']}"
         else:
-            acc = "erreur"
+            acc = "error"
         sev = {"open": "sev-open", "secure": "sev-secure"}.get(r["severity"], "sev-none")
         p.append(f"<tr><td><code>0x{r['handle']:04x}</code></td><td>{esc(uuid_label(r['uuid']))}</td>"
                  f"<td><code>{esc(_props_letters(r['properties']))}</code></td><td>{esc(acc)}</td>"
                  f"<td class={sev}>{esc(r['verdict'])}</td></tr>")
     p.append("</tbody></table>")
 
-    # Appairage (si --pair)
+    # Pairing (if --pair)
     pr = rep.get("pairing")
     if pr:
-        p.append("<h2>Appairage (SMP)</h2>")
+        p.append("<h2>Pairing (SMP)</h2>")
         if pr["paired"]:
-            p.append("<p class=sev-secure>✅ Appairage réussi — lien chiffré établi.</p>")
+            p.append("<p class=sev-secure>✅ Pairing succeeded — encrypted link established.</p>")
         elif pr["paired"] is False:
-            p.append("<p class=sev-open>❌ Appairage refusé ou échoué.</p>")
+            p.append("<p class=sev-open>❌ Pairing refused or failed.</p>")
         else:
-            p.append("<p class=sev-none>⚠️ Appairage non confirmé par le système.</p>")
+            p.append("<p class=sev-none>⚠️ Pairing not confirmed by the system.</p>")
         if not pr["connected_after"]:
-            p.append("<p class=sev-none>Connexion perdue pendant l'appairage "
-                     "(ré-audit impossible).</p>")
+            p.append("<p class=sev-none>Connection lost during pairing "
+                     "(re-audit impossible).</p>")
         if pr["unlocked"]:
-            p.append(f"<p>➡️ <b>{len(pr['unlocked'])}</b> caractéristique(s) débloquée(s) "
-                     "par le lien chiffré :</p><ul>")
+            p.append(f"<p>➡️ <b>{len(pr['unlocked'])}</b> characteristic(s) unlocked "
+                     "by the encrypted link:</p><ul>")
             for u in pr["unlocked"]:
                 p.append(f"<li><code>0x{u['handle']:04x}</code> ({esc(u['uuid'])}) → "
                          f"{esc(u['verdict'])}</li>")
             p.append("</ul>")
         elif pr["connected_after"]:
-            p.append("<p class=sev-none>Rien de plus après appairage (aucune "
-                     "caractéristique débloquée).</p>")
+            p.append("<p class=sev-none>Nothing more after pairing (no "
+                     "characteristic unlocked).</p>")
         if pr.get("smp"):
             p.append("<div class=dl>")
             for ln in _smp_summary(pr["smp"]):
@@ -2095,8 +2095,8 @@ def _report_html(rep):
                     p.append(f"<dt></dt><dd>{esc(k.strip())}</dd>")
             p.append("</div>")
         if pr["paired"]:
-            p.append("<p class=sub>⚠️ <code>--pair</code> a appairé l'appareil (bonding) ; "
-                     "<code>unpair</code> pour restaurer.</p>")
+            p.append("<p class=sub>⚠️ <code>--pair</code> paired the device (bonding); "
+                     "<code>unpair</code> to restore.</p>")
 
     p.append(f"<footer>{esc(_SMP_NOTE)}</footer></main></body></html>")
     return "".join(p)
@@ -2109,7 +2109,7 @@ def _char_index(rep):
 
 
 def _read_sig(r):
-    """Signature comparable de l'accès en lecture (ignore les champs volatils)."""
+    """Comparable signature of the read access (ignores volatile fields)."""
     if r is None:
         return None
     return ("ok", r.get("length")) if r.get("ok") else ("err", r.get("att_code"))
@@ -2119,7 +2119,7 @@ def _read_label(r):
     if r is None:
         return "—"
     if r.get("ok"):
-        return f"clair ({r.get('length')} o)"
+        return f"clear ({r.get('length')} b)"
     return f"0x{r.get('att_code'):02x} {r.get('att_name')}"
 
 
@@ -2128,8 +2128,8 @@ def _chg(a, b):
 
 
 def _report_diff(base, cur):
-    """Compare deux rapports : advertising stable, structure GATT, accès.
-    Les champs volatils (RSSI, tx_power, horodatage, valeurs) sont ignorés."""
+    """Compares two reports: stable advertising, GATT structure, access.
+    Volatile fields (RSSI, tx_power, timestamp, values) are ignored."""
     diff = {"baseline_generated_at": base.get("generated_at"),
             "current_generated_at": cur.get("generated_at"),
             "target": {}, "gatt": {"added": [], "removed": [], "changed": []},
@@ -2200,42 +2200,42 @@ def _fmt(v):
 
 
 def _diff_markdown(diff):
-    out = ["# Diff rapport BLE",
-           f"_baseline : {diff['baseline_generated_at']} → actuel : {diff['current_generated_at']}_", ""]
+    out = ["# BLE report diff",
+           f"_baseline: {diff['baseline_generated_at']} → current: {diff['current_generated_at']}_", ""]
     if diff["target"]:
         rows = [[f, _fmt(c["from"]), _fmt(c["to"])] for f, c in diff["target"].items()]
-        out += ["## Appareil", "",
-                tabulate(rows, headers=["Champ", "Avant", "Après"], tablefmt="github"), ""]
+        out += ["## Device", "",
+                tabulate(rows, headers=["Field", "Before", "After"], tablefmt="github"), ""]
     g = diff["gatt"]
     if g["added"] or g["removed"] or g["changed"]:
         out += ["## GATT", ""]
         for ch in g["added"]:
-            out.append(f"- ➕ **ajoutée** 0x{ch['handle']:04x} {ch['name']}")
+            out.append(f"- ➕ **added** 0x{ch['handle']:04x} {ch['name']}")
         for ch in g["removed"]:
-            out.append(f"- ➖ **retirée** 0x{ch['handle']:04x} {ch['name']}")
+            out.append(f"- ➖ **removed** 0x{ch['handle']:04x} {ch['name']}")
         for ch in g["changed"]:
             parts = []
             if "properties" in ch:
                 parts.append(f"props {_fmt(ch['properties']['from'])} → {_fmt(ch['properties']['to'])}")
             if "descriptors" in ch:
-                parts.append(f"descripteurs {_fmt(ch['descriptors']['from'])} → {_fmt(ch['descriptors']['to'])}")
-            out.append(f"- ✏️ 0x{ch['handle']:04x} {ch['name']} : " + " ; ".join(parts))
+                parts.append(f"descriptors {_fmt(ch['descriptors']['from'])} → {_fmt(ch['descriptors']['to'])}")
+            out.append(f"- ✏️ 0x{ch['handle']:04x} {ch['name']}: " + " ; ".join(parts))
         out.append("")
     if diff["audit"]["changed"]:
         rows = []
         for r in diff["audit"]["changed"]:
             desc = []
             if "severity" in r:
-                desc.append(f"sévérité {r['severity']['from']}→{r['severity']['to']}")
+                desc.append(f"severity {r['severity']['from']}→{r['severity']['to']}")
             if "read" in r:
-                desc.append(f"lecture {r['read']['from']}→{r['read']['to']}")
+                desc.append(f"read {r['read']['from']}→{r['read']['to']}")
             if "verdict" in r and "severity" not in r:
-                desc.append("verdict modifié")
+                desc.append("verdict changed")
             rows.append([f"0x{r['handle']:04x}", uuid_label(r["uuid"]), " ; ".join(desc)])
-        out += ["## Audit d'accès", "",
-                tabulate(rows, headers=["Handle", "Caractéristique", "Changement"], tablefmt="github"), ""]
+        out += ["## Access audit", "",
+                tabulate(rows, headers=["Handle", "Characteristic", "Change"], tablefmt="github"), ""]
     if not _diff_has_changes(diff):
-        out.append("✅ **Aucun changement** par rapport à la baseline.")
+        out.append("✅ **No change** compared to the baseline.")
     return "\n".join(out)
 
 
@@ -2243,15 +2243,15 @@ def _emit_report(text, output, kind, extra=""):
     if output:
         with open(output, "w", encoding="utf-8") as f:
             f.write(text + "\n")
-        print(f"[OK] {kind} écrit dans {output}{extra}.")
+        print(f"[OK] {kind} written to {output}{extra}.")
     else:
         print(text)
 
 
 async def _report_pairing(client, args, chars, records_before, show_values):
-    """Appaire l'appareil puis ré-audite : renvoie le bloc 'pairing' du rapport
-    (succès, caractéristiques débloquées par le lien chiffré, SMP si --smp).
-    ⚠️ modifie l'appareil (bonding) — utiliser 'unpair' pour restaurer."""
+    """Pairs the device then re-audits: returns the 'pairing' block of the report
+    (success, characteristics unlocked by the encrypted link, SMP if --smp).
+    ⚠️ modifies the device (bonding) — use 'unpair' to restore."""
     smp = None
     pair_box = {}
 
@@ -2271,27 +2271,27 @@ async def _report_pairing(client, args, chars, records_before, show_values):
     return block
 
 
-# ----- énumération par balayage de handles (lecture ATT brute, bluepy) -----
+# ----- enumeration by handle sweeping (raw ATT read, bluepy) -----
 
 def _known_handles(client):
-    """handle -> libellé, pour tout ce que la découverte GATT a révélé.
+    """handle -> label, for everything GATT discovery revealed.
 
-    Le handle exposé par bleak n'étant pas garanti « déclaration » (cf. docstring
-    du module), on n'étiquette comme certain que ce que la découverte a réellement
-    renvoyé ; le +1 n'est ajouté qu'en supposition, et jamais par-dessus un handle
-    exact."""
+    Since the handle exposed by bleak is not guaranteed to be a "declaration" (cf.
+    the module docstring), we only label as certain what discovery actually
+    returned; the +1 is added only as a guess, and never on top of an exact
+    handle."""
     known, guesses = {}, {}
     for svc in client.services:
         shandle = getattr(svc, "handle", None)
-        if shandle is not None:  # déclaration de service (type 0x2800) : bien découverte
+        if shandle is not None:  # service declaration (type 0x2800): properly discovered
             known[shandle] = f"service {uuid_label(svc.uuid)}"
         for ch in svc.characteristics:
-            known[ch.handle] = f"caract. {uuid_label(ch.uuid)}"
-            vh = getattr(ch, "value_handle", None)  # bluepy fournit le vrai handle de valeur
+            known[ch.handle] = f"char. {uuid_label(ch.uuid)}"
+            vh = getattr(ch, "value_handle", None)  # bluepy provides the real value handle
             if vh is not None:
-                known[vh] = f"valeur {uuid_label(ch.uuid)}"
-            else:  # bleak n'expose que la déclaration : on suppose décl+1 (règle GATT)
-                guesses.setdefault(ch.handle + 1, f"valeur supposée {uuid_label(ch.uuid)}")
+                known[vh] = f"value {uuid_label(ch.uuid)}"
+            else:  # bleak only exposes the declaration: we assume decl+1 (GATT rule)
+                guesses.setdefault(ch.handle + 1, f"assumed value {uuid_label(ch.uuid)}")
             for d in ch.descriptors:
                 known[d.handle] = uuid_label(d.uuid)
     for h, label in guesses.items():
@@ -2300,67 +2300,67 @@ def _known_handles(client):
 
 
 def _sweep_classify(exc):
-    """Erreur de lecture d'un handle -> (état, détail). 'vide' = pas d'attribut."""
+    """Read error of a handle -> (state, detail). 'empty' = no attribute."""
     info = classify_att(exc, "read")
     code, low = info["code"], str(exc).lower()
     if code in (0x01, 0x0A) or "not found" in low or "invalid handle" in low:
-        return "vide", None
+        return "empty", None
     if code == 0x02:
-        return "protégé", "Read Not Permitted (existe mais lecture interdite)"
+        return "protected", "Read Not Permitted (exists but read denied)"
     if code in ATT_SECURITY:
-        return "protégé", f"{ATT_ERRORS[code]} (existe, sécurité requise)"
+        return "protected", f"{ATT_ERRORS[code]} (exists, security required)"
     if code is not None:
-        return "existe", ATT_ERRORS[code]
-    return "existe?", (info["name"] or str(exc)[:40])  # erreur non mappée : probablement présent
+        return "exists", ATT_ERRORS[code]
+    return "exists?", (info["name"] or str(exc)[:40])  # unmapped error: probably present
 
 
 async def _sweep_run(client, rng=None):
-    """Balaye les handles en lecture ATT BRUTE (par handle) pour cartographier la
-    table d'attributs — y compris les handles CACHÉS que la découverte GATT ne
-    renvoie pas. Renvoie (records, nb_vides, (start, end))."""
+    """Sweeps the handles with a RAW ATT read (by handle) to map the
+    attribute table — including the HIDDEN handles that GATT discovery does
+    not return. Returns (records, nb_empty, (start, end))."""
     known = _known_handles(client)
     maxk = max(known) if known else 0x20
     start, end = rng or (0x0001, min(0xFFFF, max(0x00FF, maxk + 0x30)))
-    records, vides = [], 0
+    records, empty_count = [], 0
     for h in range(start, end + 1):
         try:
             data = bytes(await client.read_gatt_descriptor(h))
-            etat, detail = "lisible", f"{len(data)} o"
+            state, detail = "readable", f"{len(data)} b"
         except Exception as e:  # noqa: BLE001
             if not client.is_connected:
-                print("[ERREUR] connexion perdue pendant le balayage.")
+                print("[ERROR] connection lost during the sweep.")
                 break
-            etat, detail = _sweep_classify(e)
-        if etat == "vide":
-            vides += 1
+            state, detail = _sweep_classify(e)
+        if state == "empty":
+            empty_count += 1
             continue
-        records.append({"handle": h, "etat": etat, "detail": detail,
+        records.append({"handle": h, "state": state, "detail": detail,
                         "hidden": h not in known, "known": known.get(h)})
-    return records, vides, (start, end)
+    return records, empty_count, (start, end)
 
 
-def _sweep_print(records, vides, rng):
+def _sweep_print(records, empty_count, rng):
     start, end = rng
-    print(f"Balayage ATT 0x{start:04x}→0x{end:04x} (bluepy, lecture brute par handle)")
-    rows = [[f"0x{r['handle']:04x}", r["etat"], r["detail"] or "",
-             "⚠️ CACHÉ" if r["hidden"] else (r["known"] or "")] for r in records]
-    print(tabulate(rows, headers=["Handle", "État", "Détail", "Découverte"],
-                   tablefmt="rounded_grid") if rows else "Aucun attribut dans la plage.")
-    lis = sum(1 for r in records if r["etat"] == "lisible")
-    pro = sum(1 for r in records if r["etat"] == "protégé")
+    print(f"ATT sweep 0x{start:04x}→0x{end:04x} (bluepy, raw read by handle)")
+    rows = [[f"0x{r['handle']:04x}", r["state"], r["detail"] or "",
+             "⚠️ HIDDEN" if r["hidden"] else (r["known"] or "")] for r in records]
+    print(tabulate(rows, headers=["Handle", "State", "Detail", "Discovery"],
+                   tablefmt="rounded_grid") if rows else "No attribute in the range.")
+    lis = sum(1 for r in records if r["state"] == "readable")
+    pro = sum(1 for r in records if r["state"] == "protected")
     oth, caches = len(records) - lis - pro, sum(1 for r in records if r["hidden"])
-    print(f"\n{len(records)} attribut(s) existant(s) : {lis} lisible(s), {pro} protégé(s)"
-          + (f", {oth} autre(s)" if oth else "")
-          + (f" — dont ⚠️ {caches} CACHÉ(S) (hors découverte GATT)"
-             if caches else " — tous vus par la découverte GATT, aucun caché")
-          + f". {vides} handle(s) vide(s).")
+    print(f"\n{len(records)} existing attribute(s): {lis} readable, {pro} protected"
+          + (f", {oth} other(s)" if oth else "")
+          + (f" — including ⚠️ {caches} HIDDEN (outside GATT discovery)"
+             if caches else " — all seen by GATT discovery, none hidden")
+          + f". {empty_count} empty handle(s).")
 
 
 async def report(client, args, adv):
-    """Rapport consolidé d'un appareil : advertising (pré-scan) + structure GATT
-    + audit d'accès. Lecture seule PAR DÉFAUT (n'écrit rien, n'appaire pas) ; avec
-    --pair il appaire réellement puis ré-audite. Par défaut n'inclut aucune valeur
-    lue (--values pour les ajouter). Avec --diff, compare à un rapport JSON antérieur."""
+    """Consolidated report of a device: advertising (pre-scan) + GATT structure
+    + access audit. Read only BY DEFAULT (writes nothing, does not pair); with
+    --pair it actually pairs then re-audits. By default includes no read value
+    (--values to add them). With --diff, compares to a previous JSON report."""
     show_values = getattr(args, "values", False)
     chars = [c for svc in client.services for c in svc.characteristics]
     _, records = await _audit_pass(client, chars, False, None, show_values)
@@ -2375,20 +2375,20 @@ async def report(client, args, adv):
             with open(baseline, encoding="utf-8") as f:
                 base = json.load(f)
         except (OSError, json.JSONDecodeError) as e:
-            print(f"[ERREUR] Baseline illisible ({baseline}) : {e}")
+            print(f"[ERROR] Unreadable baseline ({baseline}): {e}")
             sys.exit(1)
         if not (isinstance(base, dict) and "gatt" in base and "audit" in base):
-            print(f"[ERREUR] {baseline} n'est pas un rapport JSON (généré par 'report --json').")
+            print(f"[ERROR] {baseline} is not a JSON report (generated by 'report --json').")
             sys.exit(1)
         diff = _report_diff(base, rep)
         changed = _diff_has_changes(diff)
-        status = "différences détectées" if changed else "identique à la baseline"
+        status = "differences detected" if changed else "identical to the baseline"
         text = (json.dumps(diff, indent=2, ensure_ascii=False)
                 if args.format == "json" else _diff_markdown(diff))
         _emit_report(text, args.output, "Diff", f" ({status})")
         if not args.output and args.format == "json":
-            print("⚠️  Des différences ont été détectées." if changed
-                  else "✅ Identique à la baseline.", file=sys.stderr)
+            print("⚠️  Differences were detected." if changed
+                  else "✅ Identical to the baseline.", file=sys.stderr)
         sys.exit(2 if changed else 0)
 
     if args.format == "json":
@@ -2397,8 +2397,8 @@ async def report(client, args, adv):
         text = _report_html(rep)
     else:
         text = _report_markdown(rep)
-    _emit_report(text, args.output, "Rapport",
-                 f" ({len(records)} caractéristique(s), format {args.format})")
+    _emit_report(text, args.output, "Report",
+                 f" ({len(records)} characteristic(s), format {args.format})")
 
 
 async def run_command(client, args, handle, uuid):
@@ -2406,7 +2406,7 @@ async def run_command(client, args, handle, uuid):
         await show_info(client, show_all=args.all, show_desc=args.desc, compact=args.compact)
     elif args.command == "read":
         await read_char(client, handle, uuid, count=args.count,
-                        raw=getattr(args, "brut", False),
+                        raw=getattr(args, "raw", False),
                         verbose=getattr(args, "verbose", False))
     elif args.command == "write":
         await write_char(client, handle, uuid, args.data, hex_data=args.hex_data,
@@ -2425,16 +2425,16 @@ async def run_command(client, args, handle, uuid):
                         stop=args.stop, quiet=args.quiet)
     elif args.command == "audit":
         levels = getattr(args, "_conn_levels", None)
-        if levels is None:  # mode shell : on parse ici (passif/actif indisponibles, déjà connecté)
-            parsed, bad = parse_audit_levels(args.niveaux)
+        if levels is None:  # shell mode: we parse here (passive/active unavailable, already connected)
+            parsed, bad = parse_audit_levels(args.levels)
             if bad:
-                print(f"[ERREUR] Niveau(x) inconnu(s) : {', '.join(bad)}. "
-                      f"Dispo : {', '.join(AUDIT_LEVELS)}, tout.")
+                print(f"[ERROR] Unknown level(s): {', '.join(bad)}. "
+                      f"Available: {', '.join(AUDIT_LEVELS)}, all.")
                 return
             skipped = [l for l in parsed if l in _AUDIT_SCAN]
             if skipped:
-                print(f"[INFO] Niveau(x) {', '.join(skipped)} ignoré(s) : déjà connecté en shell "
-                      "(utilise 'recon' hors shell pour l'advertising).")
+                print(f"[INFO] Level(s) {', '.join(skipped)} ignored: already connected in the shell "
+                      "(use 'recon' outside the shell for advertising).")
             levels = [l for l in parsed if l in _AUDIT_CONN]
             if not levels:
                 return
@@ -2446,7 +2446,7 @@ async def run_command(client, args, handle, uuid):
 
 
 async def stop_notify_quietly(client, char):
-    """Se désabonner (nécessaire en mode shell pour pouvoir se réabonner)."""
+    """Unsubscribe (needed in shell mode to be able to re-subscribe)."""
     if client.is_connected:
         try:
             await client.stop_notify(char)
@@ -2461,7 +2461,7 @@ class ShellArgError(Exception):
 
 
 class ShellParser(argparse.ArgumentParser):
-    """argparse qui lève une exception au lieu de quitter le programme."""
+    """argparse that raises an exception instead of exiting the program."""
 
     def error(self, message):
         raise ShellArgError(message)
@@ -2473,20 +2473,20 @@ class ShellParser(argparse.ArgumentParser):
 
 
 SHELL_HELP = """\
-Commandes (même syntaxe que l'outil, sans l'adresse MAC) :
+Commands (same syntax as the tool, without the MAC address):
   info [-c] [--desc] [--all]
   read <handle> | --hex H | --uuid U [-n N]
-  write <handle> -d DATA [--hex-data] [--no-response] [--listen] [-t SECONDES]
-  listen <handle> [-t SECONDES]
-  brute <handle> [-r A-B] [-b N] [-w FICHIER] [--check H] [--match REGEX] [--stop] [-q]
-  audit <niveaux> [handles...] [--probe-data D] [--ecrire-tout] [--values] [--json]
-        niveaux : gatt · appairage · ecriture · tout (passif/actif = hors shell, cf. 'recon')
-  pair                appairer (chiffrer le lien), puis relancer 'audit' pour comparer
-  unpair              supprimer l'appairage
-  mtu                 MTU négociée
-  help                cette aide (ou <commande> -h)
-  quit / exit         se déconnecter et quitter
-En mode shell, l'écoute dure 10 s par défaut (-t pour changer)."""
+  write <handle> -d DATA [--hex-data] [--no-response] [--listen] [-t SECONDS]
+  listen <handle> [-t SECONDS]
+  brute <handle> [-r A-B] [-b N] [-w FILE] [--check H] [--match REGEX] [--stop] [-q]
+  audit <levels> [handles...] [--probe-data D] [--write-all] [--values] [--json]
+        levels: gatt · pairing · write · all (passive/active = outside the shell, cf. 'recon')
+  pair                pair (encrypt the link), then re-run 'audit' to compare
+  unpair              remove the pairing
+  mtu                 negotiated MTU
+  help                this help (or <command> -h)
+  quit / exit         disconnect and quit
+In shell mode, listening lasts 10 s by default (-t to change)."""
 
 
 def build_shell_parser():
@@ -2501,7 +2501,7 @@ def build_shell_parser():
     add_write_args(write_p, default_timeout=10)
     listen_p = sub.add_parser("listen", prog="listen")
     add_listen_targets(listen_p)
-    listen_p.add_argument("-t", "--timeout", type=float, default=10, help="Durée d'écoute en s")
+    listen_p.add_argument("-t", "--timeout", type=float, default=10, help="Listening duration in s")
     brute_p = sub.add_parser("brute", prog="brute")
     add_target(brute_p)
     add_brute_args(brute_p)
@@ -2515,10 +2515,10 @@ def build_shell_parser():
 
 async def shell(client, mac, backend="bleak"):
     parser = build_shell_parser()
-    print(f"Connecté à {mac} (MTU {client.mtu_size}). Tapez 'help' pour l'aide, 'quit' pour sortir.")
+    print(f"Connected to {mac} (MTU {client.mtu_size}). Type 'help' for help, 'quit' to exit.")
     while True:
         if not client.is_connected:
-            print("[ERREUR] Connexion perdue.")
+            print("[ERROR] Connection lost.")
             return
         try:
             line = await asyncio.to_thread(input, f"[{mac}]> ")
@@ -2527,11 +2527,11 @@ async def shell(client, mac, backend="bleak"):
             return
         try:
             words = shlex.split(line, posix=not IS_WINDOWS)
-            if IS_WINDOWS:  # shlex non-posix garde les guillemets
+            if IS_WINDOWS:  # non-posix shlex keeps the quotes
                 words = [w[1:-1] if len(w) > 1 and w[0] == w[-1] and w[0] in "\"'" else w
                          for w in words]
         except ValueError as e:
-            print(f"[ERREUR] {e}")
+            print(f"[ERROR] {e}")
             continue
         if not words:
             continue
@@ -2548,130 +2548,130 @@ async def shell(client, mac, backend="bleak"):
             args = parser.parse_args(words)
         except ShellArgError as e:
             if str(e):
-                print(f"[ERREUR] {e}  (tapez 'help')")
+                print(f"[ERROR] {e}  (type 'help')")
             continue
         handle = args.hex_handle if getattr(args, "hex_handle", None) is not None \
             else getattr(args, "handle", None)
         uuid = getattr(args, "uuid", None)
         if args.command not in ("info", "audit", "pair", "unpair", "listen") and handle is None and uuid is None:
-            print("[ERREUR] Indiquez un handle (positionnel ou --hex) ou --uuid.")
+            print("[ERROR] Provide a handle (positional or --hex) or --uuid.")
             continue
-        args.backend = backend  # le shell n'a pas de --backend : il hérite de la connexion
+        args.backend = backend  # the shell has no --backend: it inherits from the connection
         try:
             await run_command(client, args, handle, uuid)
         except BLE_ERRORS + (ValueError, OSError, TimeoutError) as e:
-            print(f"[ERREUR] {e}")
+            print(f"[ERROR] {e}")
 
 
 # -------------------------------------------------------------------- main
 
 def add_target(p):
-    p.add_argument("handle", nargs="?", type=parse_handle, help="Handle en hex (ex : 0x2a)")
-    p.add_argument("--hex", dest="hex_handle", type=parse_handle, help="Handle en hex (ex : 0x2a ou 2a)")
-    p.add_argument("--uuid", help="UUID de la caractéristique")
+    p.add_argument("handle", nargs="?", type=parse_handle, help="Handle in hex (e.g. 0x2a)")
+    p.add_argument("--hex", dest="hex_handle", type=parse_handle, help="Handle in hex (e.g. 0x2a or 2a)")
+    p.add_argument("--uuid", help="Characteristic UUID")
 
 
 def add_listen_targets(p):
-    """Cibles multiples pour 'listen' : plusieurs handles et/ou UUID."""
+    """Multiple targets for 'listen': several handles and/or UUIDs."""
     p.add_argument("handles", nargs="*", type=parse_handle,
-                   help="Un ou plusieurs handles à écouter (ex : 0x3f 0x47)")
+                   help="One or more handles to listen to (e.g. 0x3f 0x47)")
     p.add_argument("--hex", dest="hex_handles", type=parse_handle, action="append",
-                   help="Handle en hex à écouter (répétable)")
-    p.add_argument("--uuid", action="append", help="UUID à écouter (répétable)")
+                   help="Handle in hex to listen to (repeatable)")
+    p.add_argument("--uuid", action="append", help="UUID to listen to (repeatable)")
 
 
 def add_info_args(p):
-    p.add_argument("--all", action="store_true", help="Afficher les UUID complets")
-    p.add_argument("--desc", action="store_true", help="Afficher aussi les descripteurs")
+    p.add_argument("--all", action="store_true", help="Show the full UUIDs")
+    p.add_argument("--desc", action="store_true", help="Also show the descriptors")
     p.add_argument("-c", "--compact", action="store_true",
-                   help="Tableau compact, sans ligne entre les caractéristiques")
+                   help="Compact table, without a line between characteristics")
 
 
 def positive_int(value: str) -> int:
     n = int(value, 0)
     if n < 1:
-        raise argparse.ArgumentTypeError(f"doit être >= 1 : {value}")
+        raise argparse.ArgumentTypeError(f"must be >= 1: {value}")
     return n
 
 
 def add_read_args(p):
     p.add_argument("-n", "--count", type=positive_int, default=1,
-                   help="Lire N fois sur la même connexion et afficher chaque changement de valeur")
-    p.add_argument("--brut", "--raw", dest="brut", action="store_true",
-                   help="Lecture ATT BRUTE par numéro de handle (bluepy, forcé) : "
-                        "contourne la découverte GATT, lit n'importe quel handle même CACHÉ. "
-                        "Par défaut, affiche seulement la valeur (utiliser -v pour le décodage)")
+                   help="Read N times on the same connection and show each value change")
+    p.add_argument("--raw", dest="raw", action="store_true",
+                   help="RAW ATT read by handle number (bluepy, forced): "
+                        "bypasses GATT discovery, reads any handle even a HIDDEN one. "
+                        "By default, shows only the value (use -v for the decoding)")
     p.add_argument("-v", "--verbose", action="store_true",
-                   help="Avec --brut : explique l'attribut lu — déclaration 0x2803 "
-                        "(+ lecture de la valeur pointée), CCCD 0x2902 et sa caractéristique, "
-                        "autres descripteurs. Sans -v, seule la valeur est affichée")
+                   help="With --raw: explains the read attribute — 0x2803 declaration "
+                        "(+ reading the pointed value), CCCD 0x2902 and its characteristic, "
+                        "other descriptors. Without -v, only the value is shown")
 
 
 def add_write_args(p, default_timeout=0):
-    p.add_argument("-d", "--data", required=True, help="Donnée à écrire (utf-8 par défaut)")
-    p.add_argument("--hex-data", action="store_true", help="La donnée est en hex (ex : 07 ou c9)")
-    p.add_argument("--listen", action="store_true", help="Écouter les notifications après l'écriture")
+    p.add_argument("-d", "--data", required=True, help="Data to write (utf-8 by default)")
+    p.add_argument("--hex-data", action="store_true", help="The data is in hex (e.g. 07 or c9)")
+    p.add_argument("--listen", action="store_true", help="Listen for notifications after the write")
     p.add_argument("--no-response", action="store_true", help="Write without response")
     p.add_argument("-t", "--timeout", type=float, default=default_timeout,
-                   help=f"Durée d'écoute en s (0 = infini, défaut : {default_timeout:g})")
+                   help=f"Listening duration in s (0 = infinite, default: {default_timeout:g})")
 
 
 def add_brute_args(p):
     p.add_argument("-r", "--range", type=parse_range, default=(0, 255),
-                   help="Plage de valeurs entières, bornes incluses (défaut : 0-255 ; ex : 0x00-0xff)")
-    p.add_argument("-b", "--bytes", type=int, default=1, help="Taille de chaque valeur en octets, big-endian (défaut : 1)")
-    p.add_argument("-w", "--wordlist", help="Fichier : une valeur par ligne (remplace --range)")
-    p.add_argument("--hex-data", action="store_true", help="Les lignes de la wordlist sont en hex")
-    p.add_argument("--check", type=parse_handle, help="Handle à relire après chaque écriture (défaut : la cible)")
-    p.add_argument("--match", help="Marquer d'un ✅ les réponses qui matchent cette regex")
+                   help="Range of integer values, bounds included (default: 0-255; e.g. 0x00-0xff)")
+    p.add_argument("-b", "--bytes", type=int, default=1, help="Size of each value in bytes, big-endian (default: 1)")
+    p.add_argument("-w", "--wordlist", help="File: one value per line (replaces --range)")
+    p.add_argument("--hex-data", action="store_true", help="The wordlist lines are in hex")
+    p.add_argument("--check", type=parse_handle, help="Handle to re-read after each write (default: the target)")
+    p.add_argument("--match", help="Mark with a ✅ the responses matching this regex")
     p.add_argument("--stop", action="store_true",
-                   help="S'arrêter au premier changement (ou au premier match avec --match)")
+                   help="Stop at the first change (or at the first match with --match)")
     p.add_argument("-q", "--quiet", action="store_true",
-                   help="N'afficher que les essais dont la réponse change (le résumé reste complet)")
+                   help="Only show the tries whose response changes (the summary stays complete)")
     p.add_argument("--no-response", action="store_true", help="Write without response")
-    p.add_argument("--delay", type=float, default=0.0, help="Pause en s entre écriture et relecture (défaut : 0)")
+    p.add_argument("--delay", type=float, default=0.0, help="Pause in s between write and read-back (default: 0)")
     p.add_argument("--lengths", action="store_true",
-                   help="Mode bornes : varie la LONGUEUR du payload (0, 1, MTU-3, >MTU, 512, 513…) "
-                        "au lieu de la valeur, et détecte crash/déconnexion. Ignore --range/--wordlist.")
+                   help="Boundary mode: varies the LENGTH of the payload (0, 1, MTU-3, >MTU, 512, 513…) "
+                        "instead of the value, and detects crash/disconnection. Ignores --range/--wordlist.")
     p.add_argument("--max-len", type=int, default=513, dest="max_len",
-                   help="Longueur maximale testée en mode --lengths (défaut : 513 ; baisse pour éviter l'overflow)")
+                   help="Maximum length tested in --lengths mode (default: 513; lower it to avoid overflow)")
 
 
 def add_audit_levels(p):
-    p.add_argument("niveaux",
-                   help="Niveau(x) d'audit — du moins au plus intrusif : "
-                        + " · ".join(AUDIT_LEVELS) + " · tout. "
-                        "Liste séparée par des virgules (ex. passif,gatt). "
-                        "'tout' = passif,actif,gatt,appairage (l'écriture reste explicite).")
+    p.add_argument("levels",
+                   help="Audit level(s) — from least to most intrusive: "
+                        + " · ".join(AUDIT_LEVELS) + " · all. "
+                        "Comma-separated list (e.g. passive,gatt). "
+                        "'all' = passive,active,gatt,pairing (writing stays explicit).")
 
 
 def add_audit_args(p):
     p.add_argument("handles", nargs="*", type=parse_handle,
-                   help="Handles ciblés (niveau 'ecriture' : obligatoires ; sinon : toutes les caractéristiques)")
-    p.add_argument("--uuid", action="append", help="UUID à cibler (répétable)")
-    p.add_argument("--probe-data", help="Donnée à écrire au niveau 'ecriture' (utf-8 ; défaut : relit puis réécrit la valeur)")
-    p.add_argument("--ecrire-tout", dest="ecrire_tout", action="store_true",
-                   help="Autoriser le niveau 'ecriture' sur TOUTES les caractéristiques (dangereux)")
+                   help="Targeted handles ('write' level: mandatory; otherwise: all characteristics)")
+    p.add_argument("--uuid", action="append", help="UUID to target (repeatable)")
+    p.add_argument("--probe-data", help="Data to write at the 'write' level (utf-8; default: re-reads then rewrites the value)")
+    p.add_argument("--write-all", dest="write_all", action="store_true",
+                   help="Allow the 'write' level on ALL characteristics (dangerous)")
     p.add_argument("-t", "--timeout", type=float, default=8,
-                   help="Durée du scan pour les niveaux passif/actif (défaut : 8 s)")
-    p.add_argument("--values", action="store_true", help="Afficher les valeurs lues (⚠️ peut révéler des flags CTF)")
-    p.add_argument("--descripteurs", action="store_true",
-                   help="Niveau 'gatt' : auditer aussi les descripteurs (CCCD 0x2902, "
+                   help="Scan duration for the passive/active levels (default: 8 s)")
+    p.add_argument("--values", action="store_true", help="Show the read values (⚠️ may reveal CTF flags)")
+    p.add_argument("--descriptors", action="store_true",
+                   help="'gatt' level: also audit the descriptors (CCCD 0x2902, "
                         "User Description 0x2901, Presentation Format 0x2904, Extended Properties)")
-    p.add_argument("--masquer-user-desc", action="store_true",
-                   help="Niveau 'gatt' : masquer le texte des User Description (0x2901) "
-                        "dans --descripteurs (affiché par défaut)")
+    p.add_argument("--hide-user-desc", action="store_true",
+                   help="'gatt' level: hide the User Description text (0x2901) "
+                        "in --descriptors (shown by default)")
     p.add_argument("--smp", action="store_true",
-                   help="Niveau 'appairage' : capturer le SMP via btmon (méthode, "
-                        "LE Secure Connections vs Legacy, taille de clé). Linux ; "
-                        "lance toute la commande avec sudo (btmon exige root).")
+                   help="'pairing' level: capture the SMP via btmon (method, "
+                        "LE Secure Connections vs Legacy, key size). Linux; "
+                        "run the whole command with sudo (btmon requires root).")
     p.add_argument("-r", "--range", type=parse_range, default=None,
-                   help="Niveau 'sweep' : plage de handles à balayer (ex : 0x0001-0x00ff ; défaut : auto)")
-    p.add_argument("--json", action="store_true", help="Sortie JSON (niveaux gatt/appairage/ecriture)")
+                   help="'sweep' level: range of handles to sweep (e.g. 0x0001-0x00ff; default: auto)")
+    p.add_argument("--json", action="store_true", help="JSON output (gatt/pairing/write levels)")
 
 
 def _pkg_version(name):
-    """Version d'un paquet installé, ou '?' si introuvable."""
+    """Version of an installed package, or '?' if not found."""
     try:
         from importlib.metadata import version, PackageNotFoundError
         try:
@@ -2683,7 +2683,7 @@ def _pkg_version(name):
 
 
 def _doctor_run(cmd):
-    """Exécute une commande courte, renvoie (ok, sortie). Ne lève jamais."""
+    """Runs a short command, returns (ok, output). Never raises."""
     try:
         out = subprocess.run(cmd, capture_output=True, text=True, timeout=5)
         return out.returncode == 0, (out.stdout + out.stderr).strip()
@@ -2692,8 +2692,8 @@ def _doctor_run(cmd):
 
 
 def _bluez_experimental_enabled():
-    """True si le daemon BlueZ tourne en mode expérimental (prérequis du scan
-    passif via l'API Advertisement Monitor), sinon False. Ne lève jamais."""
+    """True if the BlueZ daemon runs in experimental mode (prerequisite for passive
+    scanning via the Advertisement Monitor API), otherwise False. Never raises."""
     okc, out = _doctor_run(["ps", "-eo", "args"])
     if okc:
         for ln in out.splitlines():
@@ -2712,201 +2712,201 @@ def _bluez_experimental_enabled():
 
 
 def doctor(args):
-    """Diagnostique l'environnement d'exécution (Python, backends, BlueZ,
-    service, adaptateur, permissions) et dit quoi corriger. Ne se connecte à
-    rien. Renvoie un code de sortie (0 = prêt, 1 = prérequis bloquant)."""
+    """Diagnoses the runtime environment (Python, backends, BlueZ,
+    service, adapter, permissions) and says what to fix. Connects to
+    nothing. Returns an exit code (0 = ready, 1 = blocking prerequisite)."""
     problems, advices = [], []
 
     def line(mark, msg):
         print(f"  {mark} {msg}")
 
-    print("== Diagnostic ble_tools ==")
+    print("== ble_tools diagnostic ==")
 
     pv = "%d.%d.%d" % sys.version_info[:3]
     if sys.version_info >= (3, 10):
         line("✓", f"Python {pv}")
     else:
-        line("✗", f"Python {pv} — 3.10+ requis")
+        line("✗", f"Python {pv} — 3.10+ required")
         problems.append("Python 3.10+")
-    line("•", f"Plateforme : {sys.platform}")
+    line("•", f"Platform: {sys.platform}")
     line("✓", f"tabulate {getattr(tabulate_module, '__version__', '?')}")
 
     if HAVE_BLEAK:
-        line("✓", f"bleak {_pkg_version('bleak')} (backend par défaut)")
+        line("✓", f"bleak {_pkg_version('bleak')} (default backend)")
     else:
-        line("✗", "bleak absent — pip install bleak")
+        line("✗", "bleak missing — pip install bleak")
         problems.append("bleak")
 
     want_bluepy = getattr(args, "backend", "bleak") == "bluepy"
     if IS_LINUX:
         try:
             import bluepy  # noqa: F401
-            line("✓", "bluepy présent (--backend bluepy)")
+            line("✓", "bluepy present (--backend bluepy)")
         except Exception:
             if want_bluepy:
-                line("✗", "bluepy demandé mais absent — ./install.sh --with-bluepy")
+                line("✗", "bluepy requested but missing — ./install.sh --with-bluepy")
                 problems.append("bluepy")
             else:
-                line("•", "bluepy absent (optionnel) — ./install.sh --with-bluepy")
+                line("•", "bluepy missing (optional) — ./install.sh --with-bluepy")
 
         okc, out = _doctor_run(["bluetoothctl", "--version"])
         if okc:
-            line("✓", f"BlueZ : {out.splitlines()[0] if out else '?'}")
+            line("✓", f"BlueZ: {out.splitlines()[0] if out else '?'}")
         else:
-            line("✗", "bluetoothctl introuvable — paquet 'bluez'")
+            line("✗", "bluetoothctl not found — package 'bluez'")
             problems.append("BlueZ")
 
         if _bluez_experimental_enabled():
-            line("✓", "BlueZ mode expérimental actif (scan passif disponible)")
+            line("✓", "BlueZ experimental mode active (passive scan available)")
         else:
-            line("•", "BlueZ mode expérimental inactif — scan passif indisponible "
-                      "(recon reste dispo en --active). Pour l'activer : "
-                      "'Experimental = true' dans /etc/bluetooth/main.conf, "
-                      "puis sudo systemctl restart bluetooth.")
+            line("•", "BlueZ experimental mode inactive — passive scan unavailable "
+                      "(recon stays available with --active). To enable it: "
+                      "'Experimental = true' in /etc/bluetooth/main.conf, "
+                      "then sudo systemctl restart bluetooth.")
 
         if shutil.which("systemctl"):
             okc, out = _doctor_run(["systemctl", "is-active", "bluetooth"])
             if okc and out.strip() == "active":
-                line("✓", "Service bluetooth actif")
+                line("✓", "bluetooth service active")
             else:
-                line("!", "Service bluetooth non actif — sudo systemctl enable --now bluetooth")
-                advices.append("démarrer le service bluetooth")
+                line("!", "bluetooth service not active — sudo systemctl enable --now bluetooth")
+                advices.append("start the bluetooth service")
 
         okc, out = _doctor_run(["bluetoothctl", "list"])
         if okc and "Controller" in out:
-            line("✓", "Contrôleur Bluetooth détecté")
+            line("✓", "Bluetooth controller detected")
         elif _doctor_run(["hciconfig"])[0]:
-            line("✓", "Interface HCI détectée (hciconfig)")
+            line("✓", "HCI interface detected (hciconfig)")
         else:
-            line("!", "Aucun contrôleur détecté — adaptateur branché/allumé ?")
-            advices.append("vérifier l'adaptateur")
+            line("!", "No controller detected — adapter plugged in/powered on?")
+            advices.append("check the adapter")
 
         okc, out = _doctor_run(["rfkill", "list", "bluetooth"])
         if okc and "blocked: yes" in out.lower():
-            line("!", "Bluetooth bloqué (rfkill) — sudo rfkill unblock bluetooth")
+            line("!", "Bluetooth blocked (rfkill) — sudo rfkill unblock bluetooth")
             advices.append("rfkill unblock bluetooth")
 
         okc, out = _doctor_run(["id", "-nG"])
         if okc and "bluetooth" in out.split():
-            line("✓", "Membre du groupe 'bluetooth'")
+            line("✓", "Member of the 'bluetooth' group")
         else:
-            line("•", "Pas dans le groupe 'bluetooth' (parfois requis) — "
+            line("•", "Not in the 'bluetooth' group (sometimes required) — "
                       "sudo usermod -aG bluetooth $USER")
 
         if shutil.which("btmgmt"):
-            line("✓", "btmgmt présent (--spoof-mac possible)")
+            line("✓", "btmgmt present (--spoof-mac possible)")
         else:
-            line("•", "btmgmt absent (--spoof-mac indisponible) — paquet 'bluez'")
+            line("•", "btmgmt missing (--spoof-mac unavailable) — package 'bluez'")
         if shutil.which("btmon"):
-            line("✓", "btmon présent (audit appairage --smp possible, avec sudo)")
+            line("✓", "btmon present (audit pairing --smp possible, with sudo)")
         else:
-            line("•", "btmon absent (audit appairage --smp indisponible) — paquet 'bluez'")
-        line("•", "Avec bleak, scan/connexion/appairage ne nécessitent pas root.")
+            line("•", "btmon missing (audit pairing --smp unavailable) — package 'bluez'")
+        line("•", "With bleak, scan/connection/pairing do not require root.")
     elif IS_WINDOWS:
-        line("•", "Windows : adaptateur Bluetooth 4.0+ activé requis (bleak via WinRT).")
+        line("•", "Windows: an enabled Bluetooth 4.0+ adapter is required (bleak via WinRT).")
     else:
-        line("•", "macOS/autre : bleak via CoreBluetooth ; autoriser le Bluetooth pour le terminal.")
+        line("•", "macOS/other: bleak via CoreBluetooth; allow Bluetooth for the terminal.")
 
     if want_bluepy and not IS_LINUX:
-        line("✗", "--backend bluepy demandé mais indisponible hors Linux.")
-        problems.append("bluepy hors Linux")
+        line("✗", "--backend bluepy requested but unavailable outside Linux.")
+        problems.append("bluepy outside Linux")
 
     print()
     if problems:
-        print(f"  ✗ {len(problems)} prérequis bloquant(s) : " + ", ".join(problems))
-        print("    Corrige-les (sous Linux : ./install.sh) puis relance.")
+        print(f"  ✗ {len(problems)} blocking prerequisite(s): " + ", ".join(problems))
+        print("    Fix them (on Linux: ./install.sh) then re-run.")
         return 1
     if advices:
-        print(f"  ! Prêt, avec {len(advices)} point(s) à surveiller : " + ", ".join(advices))
+        print(f"  ! Ready, with {len(advices)} point(s) to watch: " + ", ".join(advices))
     else:
-        print("  ✓ Environnement prêt.")
+        print("  ✓ Environment ready.")
     return 0
 
 
 def build_parser():
-    parser = argparse.ArgumentParser(description="Outils BLE (bleak par défaut, bluepy en option sous Linux)")
+    parser = argparse.ArgumentParser(description="BLE tools (bleak by default, bluepy optionally on Linux)")
     parser.add_argument("--backend", choices=BACKENDS, default="bleak",
-                        help="Pile BLE : bleak (défaut, toutes plateformes) ou bluepy (Linux uniquement)")
-    parser.add_argument("--spoof-mac", help="Changer temporairement l'adresse MAC Bluetooth (Linux uniquement)")
-    parser.add_argument("--iface", default="0", help="Interface Bluetooth Linux : 0, hci0 ou /dev/hci0 (défaut : 0)")
-    parser.add_argument("--mtu", type=int, help="MTU souhaitée (réglée avec bluepy ; avec bleak, seule la MTU négociée est affichée)")
-    parser.add_argument("--no-cache", action="store_true", help="Windows : ignorer le cache GATT")
-    parser.add_argument("--connect-timeout", type=float, default=20, help="Timeout de connexion (défaut : 20s)")
+                        help="BLE stack: bleak (default, all platforms) or bluepy (Linux only)")
+    parser.add_argument("--spoof-mac", help="Temporarily change the Bluetooth MAC address (Linux only)")
+    parser.add_argument("--iface", default="0", help="Linux Bluetooth interface: 0, hci0 or /dev/hci0 (default: 0)")
+    parser.add_argument("--mtu", type=int, help="Desired MTU (set with bluepy; with bleak, only the negotiated MTU is shown)")
+    parser.add_argument("--no-cache", action="store_true", help="Windows: ignore the GATT cache")
+    parser.add_argument("--connect-timeout", type=float, default=20, help="Connection timeout (default: 20s)")
 
     sub = parser.add_subparsers(dest="command", required=True)
 
-    scan_p = sub.add_parser("recon", help="Scanner les périphériques BLE")
-    scan_p.add_argument("mac", nargs="?", default=None, help="Adresse du périphérique à détailler (optionnel)")
+    scan_p = sub.add_parser("recon", help="Scan BLE devices")
+    scan_p.add_argument("mac", nargs="?", default=None, help="Address of the device to detail (optional)")
     scan_p.add_argument("-t", "--timeout", type=float, default=10)
     scan_p.add_argument("-u", "--hide-unknown", action="store_true")
-    scan_p.add_argument("--full", action="store_true", help="Afficher toutes les colonnes")
+    scan_p.add_argument("--full", action="store_true", help="Show all the columns")
     scan_p.add_argument("--active", action="store_true",
-                        help="Scan actif (émet des SCAN_REQ) ; par défaut le scan est passif (écoute pure). "
-                             "Utile si le nom complet n'arrive que dans le SCAN_RSP. bleak seulement.")
+                        help="Active scan (emits SCAN_REQ); by default the scan is passive (pure listening). "
+                             "Useful if the full name only arrives in the SCAN_RSP. bleak only.")
 
-    info_p = sub.add_parser("info", help="Afficher les services et caractéristiques")
+    info_p = sub.add_parser("info", help="Show the services and characteristics")
     info_p.add_argument("mac")
     add_info_args(info_p)
 
-    read_p = sub.add_parser("read", help="Lire une caractéristique ou un descripteur")
+    read_p = sub.add_parser("read", help="Read a characteristic or a descriptor")
     read_p.add_argument("mac")
     add_target(read_p)
     add_read_args(read_p)
 
-    write_p = sub.add_parser("write", help="Écrire sur une caractéristique ou un descripteur")
+    write_p = sub.add_parser("write", help="Write to a characteristic or a descriptor")
     write_p.add_argument("mac")
     add_target(write_p)
     add_write_args(write_p)
 
-    listen_p = sub.add_parser("listen", help="Écouter les notifications/indications (une ou plusieurs caractéristiques)")
+    listen_p = sub.add_parser("listen", help="Listen for notifications/indications (one or more characteristics)")
     listen_p.add_argument("mac")
     add_listen_targets(listen_p)
-    listen_p.add_argument("-t", "--timeout", type=float, default=0, help="Durée d'écoute en s (0 = infini)")
+    listen_p.add_argument("-t", "--timeout", type=float, default=0, help="Listening duration in s (0 = infinite)")
 
-    brute_p = sub.add_parser("brute", help="Essayer une plage de valeurs (ou une wordlist) sur une seule connexion")
+    brute_p = sub.add_parser("brute", help="Try a range of values (or a wordlist) on a single connection")
     brute_p.add_argument("mac")
     add_target(brute_p)
     add_brute_args(brute_p)
 
-    audit_p = sub.add_parser("audit", help="Auditer un appareil par niveaux d'engagement (passif → écriture)")
+    audit_p = sub.add_parser("audit", help="Audit a device by engagement level (passive → write)")
     add_audit_levels(audit_p)
     audit_p.add_argument("mac", nargs="?", default=None)
     add_audit_args(audit_p)
 
-    pair_p = sub.add_parser("pair", help="Appairer (SMP) : chiffrer le lien pour atteindre les caractéristiques protégées")
+    pair_p = sub.add_parser("pair", help="Pair (SMP): encrypt the link to reach the protected characteristics")
     pair_p.add_argument("mac")
 
-    unpair_p = sub.add_parser("unpair", help="Supprimer l'appairage/bonding avec l'appareil")
+    unpair_p = sub.add_parser("unpair", help="Remove the pairing/bonding with the device")
     unpair_p.add_argument("mac")
 
-    report_p = sub.add_parser("report", help="Rapport consolidé d'un appareil : advertising + GATT + audit (lecture seule)")
+    report_p = sub.add_parser("report", help="Consolidated report of a device: advertising + GATT + audit (read only)")
     report_p.add_argument("mac")
-    report_p.add_argument("--format", choices=["md", "json", "html"], default="md", help="Format de sortie (défaut : md)")
-    report_p.add_argument("--json", action="store_const", const="json", dest="format", help="Raccourci pour --format json")
-    report_p.add_argument("-o", "--output", help="Écrire le rapport dans un fichier au lieu de la sortie standard")
-    report_p.add_argument("-t", "--timeout", type=float, default=8, help="Durée du pré-scan advertising en s (défaut : 8 ; 0 avec --no-scan)")
-    report_p.add_argument("--no-scan", action="store_true", help="Sauter le pré-scan advertising (plus rapide, pas de section advertising)")
-    report_p.add_argument("--values", action="store_true", help="Inclure les valeurs lues (⚠️ peut révéler des flags CTF)")
+    report_p.add_argument("--format", choices=["md", "json", "html"], default="md", help="Output format (default: md)")
+    report_p.add_argument("--json", action="store_const", const="json", dest="format", help="Shortcut for --format json")
+    report_p.add_argument("-o", "--output", help="Write the report to a file instead of standard output")
+    report_p.add_argument("-t", "--timeout", type=float, default=8, help="Advertising pre-scan duration in s (default: 8; 0 with --no-scan)")
+    report_p.add_argument("--no-scan", action="store_true", help="Skip the advertising pre-scan (faster, no advertising section)")
+    report_p.add_argument("--values", action="store_true", help="Include the read values (⚠️ may reveal CTF flags)")
     report_p.add_argument("--active", action="store_true",
-                          help="Pré-scan advertising actif (SCAN_REQ) ; par défaut passif. bleak seulement.")
+                          help="Active advertising pre-scan (SCAN_REQ); passive by default. bleak only.")
     report_p.add_argument("--pair", action="store_true",
-                          help="Appairer (SMP) puis ré-auditer, et inclure la section Appairage "
-                               "(⚠️ N'EST PLUS lecture seule : crée un bonding ; 'unpair' pour restaurer)")
+                          help="Pair (SMP) then re-audit, and include the Pairing section "
+                               "(⚠️ NO LONGER read only: creates a bonding; 'unpair' to restore)")
     report_p.add_argument("--smp", action="store_true",
-                          help="Avec --pair : capturer le SMP via btmon (méthode, SC/Legacy, taille de clé ; sudo+Linux)")
-    report_p.add_argument("--diff", metavar="BASELINE.json", help="Comparer à un rapport JSON antérieur (report --json) et afficher les changements (code de sortie 2 si différences)")
+                          help="With --pair: capture the SMP via btmon (method, SC/Legacy, key size; sudo+Linux)")
+    report_p.add_argument("--diff", metavar="BASELINE.json", help="Compare to a previous JSON report (report --json) and show the changes (exit code 2 if differences)")
 
-    shell_p = sub.add_parser("shell", help="Session interactive : une seule connexion pour plusieurs commandes")
+    shell_p = sub.add_parser("shell", help="Interactive session: a single connection for several commands")
     shell_p.add_argument("mac")
 
-    sub.add_parser("doctor", help="Diagnostiquer l'environnement (Python, backends, BlueZ, adaptateur) — ne se connecte à rien")
+    sub.add_parser("doctor", help="Diagnose the environment (Python, backends, BlueZ, adapter) — connects to nothing")
     return parser
 
 
 def normalize_iface(iface):
     m = re.fullmatch(r"(?:/dev/)?(?:hci)?(\d+)", iface)
     if not m:
-        print("[ERROR] (--iface) Format invalide. Utilisez 0, hci0 ou /dev/hci0.")
+        print("[ERROR] (--iface) Invalid format. Use 0, hci0 or /dev/hci0.")
         sys.exit(1)
     return m.group(1)
 
@@ -2919,49 +2919,49 @@ async def main(args):
                        backend=args.backend, iface=args.iface, passive=not args.active)
         return
 
-    # audit : échelle de niveaux. Les niveaux passif/actif n'ouvrent aucune connexion
-    # (scan advertising) ; on ne se connecte que si gatt/appairage/ecriture est demandé.
+    # audit: level scale. The passive/active levels open no connection
+    # (advertising scan); we only connect if gatt/pairing/write is requested.
     if args.command == "audit":
         if args.mac is None:
-            if ":" in args.niveaux:  # vieille syntaxe « audit <mac> » : la MAC a atterri dans niveaux
-                print(f"[ERREUR] Il faut un NIVEAU avant la MAC : ex. « audit gatt {args.niveaux} ». "
-                      f"Niveaux : {', '.join(AUDIT_LEVELS)}, tout.")
+            if ":" in args.levels:  # old syntax 'audit <mac>': the MAC landed in levels
+                print(f"[ERROR] A LEVEL is required before the MAC: e.g. 'audit gatt {args.levels}'. "
+                      f"Levels: {', '.join(AUDIT_LEVELS)}, all.")
             else:
-                print("[ERREUR] Adresse MAC manquante : « audit <niveaux> <mac> ».")
+                print("[ERROR] Missing MAC address: 'audit <levels> <mac>'.")
             sys.exit(1)
-        levels, bad = parse_audit_levels(args.niveaux)
+        levels, bad = parse_audit_levels(args.levels)
         if bad:
-            hint = ("  (il faut désormais un niveau AVANT la MAC : ex. « audit gatt <mac> »)"
+            hint = ("  (a level is now required BEFORE the MAC: e.g. 'audit gatt <mac>')"
                     if any(":" in b for b in bad) else "")
-            print(f"[ERREUR] Niveau(x) inconnu(s) : {', '.join(bad)}. "
-                  f"Dispo : {', '.join(AUDIT_LEVELS)}, tout.{hint}")
+            print(f"[ERROR] Unknown level(s): {', '.join(bad)}. "
+                  f"Available: {', '.join(AUDIT_LEVELS)}, all.{hint}")
             sys.exit(1)
         if "sweep" in levels:
-            # 'sweep' exige la lecture ATT brute par handle -> backend bluepy forcé.
+            # 'sweep' requires the raw ATT read by handle -> bluepy backend forced.
             if not IS_LINUX:
-                print("[ERREUR] le niveau 'sweep' n'est disponible que sous Linux (bluepy).")
+                print("[ERROR] the 'sweep' level is only available on Linux (bluepy).")
                 sys.exit(1)
             if args.backend != "bluepy":
-                print("[INFO] niveau 'sweep' : backend bluepy activé automatiquement (lecture ATT brute).")
+                print("[INFO] 'sweep' level: bluepy backend enabled automatically (raw ATT read).")
                 args.backend = "bluepy"
             if hasattr(os, "geteuid") and os.geteuid() != 0:
-                print("[INFO] 'sweep' passe par bluepy (droits bas niveau requis) : OK si "
-                      "bluepy-helper a le setcap (via install.sh) ; sinon, en cas d'erreur "
-                      "« Permission Denied », relance « sudo python3 ble_tools.py audit sweep <mac> ».")
+                print("[INFO] 'sweep' goes through bluepy (low-level privileges required): OK if "
+                      "bluepy-helper has the setcap (via install.sh); otherwise, on a "
+                      "'Permission Denied' error, re-run 'sudo python3 ble_tools.py audit sweep <mac>'.")
         for lvl in (l for l in levels if l in _AUDIT_SCAN):
             _audit_banner(lvl, args.json)
             await scan_ble(args.mac, args.timeout, False, False, adapter_kw,
-                           backend=args.backend, iface=args.iface, passive=(lvl == "passif"))
+                           backend=args.backend, iface=args.iface, passive=(lvl == "passive"))
         conn_levels = [l for l in levels if l in _AUDIT_CONN]
         if not conn_levels:
             return
         args._conn_levels = conn_levels
 
-    # report : pré-scan advertising (avant connexion) pour la section "Appareil"
+    # report: advertising pre-scan (before connection) for the "Device" section
     report_adv = None
     if args.command == "report" and not args.no_scan:
-        mode = "actif" if args.active else "passif"
-        print(f"Pré-scan advertising {mode} ({args.timeout}s)...")
+        mode = "active" if args.active else "passive"
+        print(f"{mode} advertising pre-scan ({args.timeout}s)...")
         try:
             if args.backend == "bluepy":
                 found = await load_bluepy().scan(args.timeout, args.iface)
@@ -2969,30 +2969,30 @@ async def main(args):
                 found = await scan_bleak(args.timeout, adapter_kw, passive=not args.active)
             report_adv = next((e for e in found if e["address"] == args.mac.upper()), None)
             if report_adv is None:
-                print(f"[INFO] {args.mac} absent du pré-scan : section advertising vide "
-                      "(l'appareil est peut-être déjà connecté, ou hors de portée en advertising).")
-        except Exception as e:  # le scan ne doit pas bloquer le rapport
-            print(f"[INFO] Pré-scan impossible ({e}) : section advertising vide.")
+                print(f"[INFO] {args.mac} absent from the pre-scan: empty advertising section "
+                      "(the device may already be connected, or out of advertising range).")
+        except Exception as e:  # the scan must not block the report
+            print(f"[INFO] Pre-scan failed ({e}): empty advertising section.")
 
     handle = getattr(args, "hex_handle", None)
     if handle is None:
         handle = getattr(args, "handle", None)
     uuid = getattr(args, "uuid", None)
     if args.command not in ("info", "shell", "audit", "pair", "unpair", "report", "listen") and handle is None and uuid is None:
-        print("[ERROR] Indiquez un handle (positionnel ou --hex) ou --uuid.")
+        print("[ERROR] Provide a handle (positional or --hex) or --uuid.")
         sys.exit(1)
 
-    if args.command == "read" and getattr(args, "brut", False):
-        # Lecture brute par handle = ATT direct -> bluepy obligatoire (bleak ne lit
-        # que les attributs découverts par GATT).
+    if args.command == "read" and getattr(args, "raw", False):
+        # Raw read by handle = direct ATT -> bluepy mandatory (bleak only reads
+        # the attributes discovered by GATT).
         if handle is None:
-            print("[ERREUR] --brut exige un handle (positionnel ou --hex), pas --uuid.")
+            print("[ERROR] --raw requires a handle (positional or --hex), not --uuid.")
             sys.exit(1)
         if not IS_LINUX:
-            print("[ERREUR] --brut (lecture ATT brute) n'est disponible que sous Linux (bluepy).")
+            print("[ERROR] --raw (raw ATT read) is only available on Linux (bluepy).")
             sys.exit(1)
         if args.backend != "bluepy":
-            print("[INFO] read --brut : backend bluepy activé automatiquement (lecture ATT brute).")
+            print("[INFO] read --raw: bluepy backend enabled automatically (raw ATT read).")
             args.backend = "bluepy"
 
     if args.backend == "bluepy":
@@ -3005,10 +3005,10 @@ async def main(args):
         client = BleakClient(args.mac, timeout=args.connect_timeout, **client_kw)
 
     if args.command == "unpair":
-        # Le dés-appairage est une opération d'adaptateur : aucune connexion GATT
-        # n'est requise. De plus client.unpair() (BlueZ) démonte le bus D-Bus, ce
-        # qui fait échouer le disconnect de « async with client » (AssertionError).
-        # On l'exécute donc hors connexion.
+        # Unpairing is an adapter operation: no GATT connection is required.
+        # Moreover client.unpair() (BlueZ) tears down the D-Bus bus, which
+        # makes the disconnect of 'async with client' fail (AssertionError).
+        # So we run it outside a connection.
         await unpair(client, backend=args.backend)
         return
 
@@ -3017,10 +3017,10 @@ async def main(args):
             if args.mtu == client.mtu_size:
                 print(f"[INFO] MTU : {client.mtu_size}")
             elif args.backend == "bluepy":
-                print(f"[ATTENTION] MTU demandée {args.mtu}, acceptée par l'appareil : {client.mtu_size}")
+                print(f"[WARNING] MTU requested {args.mtu}, accepted by the device: {client.mtu_size}")
             else:
-                print(f"[ATTENTION] bleak ne permet pas de choisir la MTU : demandée {args.mtu}, "
-                      f"négociée {client.mtu_size} (sous Linux : --backend bluepy).")
+                print(f"[WARNING] bleak does not allow choosing the MTU: requested {args.mtu}, "
+                      f"negotiated {client.mtu_size} (on Linux: --backend bluepy).")
 
         if args.command == "shell":
             await shell(client, args.mac, backend=args.backend)
@@ -3039,39 +3039,39 @@ def cli():
     args.iface = normalize_iface(args.iface)
 
     if args.backend == "bluepy" and not IS_LINUX:
-        print("[ERROR] --backend bluepy n'est disponible que sous Linux (bleak est utilisé ailleurs).")
+        print("[ERROR] --backend bluepy is only available on Linux (bleak is used elsewhere).")
         sys.exit(1)
     if args.backend == "bleak" and not HAVE_BLEAK:
-        print("[ERROR] bleak n'est pas installé : pip install bleak"
-              + (" (ou --backend bluepy)" if IS_LINUX else ""))
+        print("[ERROR] bleak is not installed: pip install bleak"
+              + (" (or --backend bluepy)" if IS_LINUX else ""))
         sys.exit(1)
 
     for label, mac in (("mac", getattr(args, "mac", None)), ("--spoof-mac", args.spoof_mac)):
         if mac is not None and not MAC_RE.match(mac):
-            print(f"[ERROR] ({label}) Format de MAC invalide. Utilisez XX:XX:XX:XX:XX:XX.")
+            print(f"[ERROR] ({label}) Invalid MAC format. Use XX:XX:XX:XX:XX:XX.")
             sys.exit(1)
 
     real_mac = None
     if args.spoof_mac:
         if not IS_LINUX:
-            print("[ERROR] --spoof-mac n'est possible que sous Linux (btmgmt).")
+            print("[ERROR] --spoof-mac is only possible on Linux (btmgmt).")
             sys.exit(1)
         real_mac = get_current_mac(args.iface)
-        print(f"MAC actuelle : {real_mac}")
+        print(f"Current MAC: {real_mac}")
         set_mac(args.iface, args.spoof_mac.upper())
-        print(f"→ MAC spoofée : {args.spoof_mac.upper()}")
+        print(f"→ Spoofed MAC: {args.spoof_mac.upper()}")
 
     try:
         asyncio.run(main(args))
     except KeyboardInterrupt:
-        print("\nArrêté par l'utilisateur.")
+        print("\nStopped by the user.")
     except BLE_ERRORS + (TimeoutError, OSError) as e:
-        print(f"Erreur : {e}")
+        print(f"Error: {e}")
         sys.exit(1)
     finally:
         if real_mac:
             set_mac(args.iface, real_mac)
-            print(f"→ MAC restaurée : {real_mac}")
+            print(f"→ MAC restored: {real_mac}")
 
 
 if __name__ == "__main__":

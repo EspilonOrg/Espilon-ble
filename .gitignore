@@ -5,6 +5,9 @@ __pycache__/
 build/
 dist/
 
-# Environnement virtuel créé par install.sh
+# Virtual environment created by install.sh
 .venv/
 venv/
+
+# Internal dev handoff notes — kept local, not published
+NEXT-SESSION.md

@@ -1,149 +1,149 @@
-# Couverture d'audit BLE — carte & roadmap
+# BLE audit coverage — map & roadmap
 
-But : **analyser à fond un appareil BLE**. Ce document liste toutes les
-dimensions d'un audit BLE, ce que l'outil couvre **aujourd'hui**, ce qu'il
-reste à **développer** (priorisé), comment le **tester**, et ce qui **sort du
-scope** d'un client GATT (besoin matériel/outils tiers).
+Goal: **analyze a BLE device thoroughly**. This document lists every
+dimension of a BLE audit, what the tool covers **today**, what remains to be
+**developed** (prioritized), how to **test** it, and what falls **outside the
+scope** of a GATT client (requires hardware / third-party tools).
 
-- Validation de l'existant → [TEST-LINUX.md](TEST-LINUX.md)
-- Stratégie backend (bleak défaut, bluepy/bas niveau) → `README.md` §Backends
-- Cible de réf : BLE CTF ESP32 `AC:EB:E6:DA:26:8A` / `BLECTF_268A`.
+- Validation of what exists → [TEST-LINUX.md](TEST-LINUX.md)
+- Backend strategy (bleak default, bluepy/low-level) → `README.md` §Backends
+- Reference target: BLE CTF ESP32 `AC:EB:E6:DA:26:8A` / `BLECTF_268A`.
 
-Légende : ✅ fait · 🟡 partiel · ⬜ à faire · 🔧 besoin matériel/outil tiers.
-Priorités : **P1** cœur de l'audit · **P2** confort/profondeur · **P3** avancé.
+Legend: ✅ done · 🟡 partial · ⬜ to do · 🔧 needs hardware/third-party tool.
+Priorities: **P1** core of the audit · **P2** convenience/depth · **P3** advanced.
 
 ---
 
-## A. Reconnaissance / couche advertising
+## A. Reconnaissance / advertising layer
 
-| Capacité | État | Cmd / piste |
+| Capability | State | Cmd / lead |
 |---|---|---|
-| Scan passif (nom, MAC, RSSI) — défaut | ✅ | `recon` (passif) |
-| Scan actif (SCAN_REQ → SCAN_RSP) au choix | ✅ | `recon --active` |
-| Détail des annonces d'un appareil | 🟡 | `recon <mac>` |
-| Décodage **complet des AD structures** (flags, UUIDs 16/32/128, service data, appearance, tx power) | ⬜ P1 | parser AD structuré |
-| **Type d'adresse** (public / random static / RPA / non-resolvable) | ⬜ P1 | lire depuis l'advertising |
-| Lookup **Company ID** (manufacturer data) | ✅ | table BT SIG (`recon`/`report`) |
-| Connectable / scannable / directed | ⬜ P2 | flags PDU |
-| **RPA / rotation de MAC** (traçabilité) observée dans le temps | ⬜ P2 | scan prolongé + corrélation |
-| RSSI dans le temps (proximité) | ⬜ P3 | `recon --watch` |
+| Passive scan (name, MAC, RSSI) — default | ✅ | `recon` (passive) |
+| Active scan (SCAN_REQ → SCAN_RSP), optional | ✅ | `recon --active` |
+| Advertisement detail for a device | 🟡 | `recon <mac>` |
+| **Full AD structure decoding** (flags, UUIDs 16/32/128, service data, appearance, tx power) | ⬜ P1 | structured AD parser |
+| **Address type** (public / random static / RPA / non-resolvable) | ⬜ P1 | read from advertising |
+| **Company ID** lookup (manufacturer data) | ✅ | BT SIG table (`recon`/`report`) |
+| Connectable / scannable / directed | ⬜ P2 | PDU flags |
+| **RPA / MAC rotation** (traceability) observed over time | ⬜ P2 | extended scan + correlation |
+| RSSI over time (proximity) | ⬜ P3 | `recon --watch` |
 
-## B. Énumération GATT
+## B. GATT enumeration
 
-| Capacité | État | Cmd / piste |
+| Capability | State | Cmd / lead |
 |---|---|---|
-| Services + caractéristiques + propriétés | ✅ | `info` |
-| **Descripteurs** (CCCD, user desc, presentation format…) | 🟡 | énumération complète des desc |
-| Services **inclus** / secondaires | ⬜ P2 | parcours GATT complet |
-| **Nommage des UUID connus** (assigned numbers) | ⬜ P2 | base UUID → nom |
-| Dump GATT complet en JSON (baseline) | 🟡 | `info --json` + desc |
+| Services + characteristics + properties | ✅ | `info` |
+| **Descriptors** (CCCD, user desc, presentation format…) | 🟡 | full descriptor enumeration |
+| **Included** / secondary services | ⬜ P2 | full GATT traversal |
+| **Naming of known UUIDs** (assigned numbers) | ⬜ P2 | UUID database → name |
+| Full GATT dump in JSON (baseline) | 🟡 | `info --json` + desc |
 
-## C. Audit d'accès (clair vs annoncé) — **cœur**
+## C. Access audit (cleartext vs advertised) — **core**
 
-| Capacité | État | Cmd / piste |
+| Capability | State | Cmd / lead |
 |---|---|---|
-| Lecture réelle par char + classement | ✅ | `audit gatt` |
-| Mapping erreurs ATT (0x02/03/05/08/0c/0f) | ✅ | `audit gatt` |
-| Sortie JSON | ✅ | `audit gatt --json` |
-| **Audit au niveau descripteur** (pas que chars) | ⬜ P1 | étendre `audit gatt` |
-| **Probe d'écriture** encadré (guard-rails handles) | ✅ | `audit ecriture` (handles obligatoires, `--ecrire-tout` pour forcer) |
-| Distinguer **auth vs chiffrement vs autorisation** dans le verdict | 🟡 | affiner le libellé par code ATT |
-| **Diff/baseline** entre deux audits (régression, avant/après firmware) | ✅ | `report --diff baseline.json` (exit 2 si diff) |
+| Actual read per char + classification | ✅ | `audit gatt` |
+| ATT error mapping (0x02/03/05/08/0c/0f) | ✅ | `audit gatt` |
+| JSON output | ✅ | `audit gatt --json` |
+| **Audit at the descriptor level** (not just chars) | ⬜ P1 | extend `audit gatt` |
+| **Write probe** with guard-rails (handle guard-rails) | ✅ | `audit write` (handles mandatory, `--write-all` to force) |
+| Distinguish **authentication vs encryption vs authorization** in the verdict | 🟡 | refine the wording per ATT code |
+| **Diff/baseline** between two audits (regression, before/after firmware) | ✅ | `report --diff baseline.json` (exit 2 on diff) |
 
-## D. Sécurité / appairage (SMP)
+## D. Security / pairing (SMP)
 
-| Capacité | État | Cmd / piste |
+| Capability | State | Cmd / lead |
 |---|---|---|
-| Appairer / désappairer | ✅ | `pair` / `unpair` |
-| Diff des chars débloquées par le lien chiffré | ✅ | `audit appairage` |
-| Refus propre + recette `bluetoothctl` si backend sans SMP | ✅ | bluepy → message enrichi |
-| **Méthode de pairing** (Just Works / Passkey / Numeric Comp / OOB) | ⬜ P1 | lire du feature exchange |
-| **LE Secure Connections vs Legacy**, taille de clé négociée | ⬜ P1 | SMP pairing features |
-| **IO capabilities / MITM flag** rapportés | ⬜ P2 | SMP |
-| Persistance du bonding (reconnexion profite du lien) | 🟡 | vérif via ré-audit |
-| Test **key size minimal accepté** (downgrade) | ⬜ P3 | négociation forcée |
+| Pair / unpair | ✅ | `pair` / `unpair` |
+| Diff of chars unlocked by the encrypted link | ✅ | `audit pairing` |
+| Clean refusal + `bluetoothctl` recipe if backend without SMP | ✅ | bluepy → enriched message |
+| **Pairing method** (Just Works / Passkey / Numeric Comp / OOB) | ⬜ P1 | read from feature exchange |
+| **LE Secure Connections vs Legacy**, negotiated key size | ⬜ P1 | SMP pairing features |
+| **IO capabilities / MITM flag** reported | ⬜ P2 | SMP |
+| Bonding persistence (reconnection benefits from the link) | 🟡 | verify via re-audit |
+| Test **minimum accepted key size** (downgrade) | ⬜ P3 | forced negotiation |
 
 ## E. Notifications / indications
 
-| Capacité | État | Cmd / piste |
+| Capability | State | Cmd / lead |
 |---|---|---|
-| S'abonner et capturer | ✅ | `listen` |
-| Décodage hex + ASCII, horodatage | 🟡 | enrichir l'affichage |
-| **Multi-caractéristiques** en une session | ⬜ P2 | `listen` plusieurs handles |
-| Stats de fréquence / log fichier | ⬜ P3 | `listen --log` |
+| Subscribe and capture | ✅ | `listen` |
+| Hex + ASCII decoding, timestamping | 🟡 | enrich the display |
+| **Multiple characteristics** in a single session | ⬜ P2 | `listen` several handles |
+| Frequency stats / file log | ⬜ P3 | `listen --log` |
 
-## F. Surface d'écriture / fuzzing
+## F. Write surface / fuzzing
 
-| Capacité | État | Cmd / piste |
+| Capability | State | Cmd / lead |
 |---|---|---|
-| Écrire une valeur (texte/hex), écoute optionnelle | ✅ | `write` |
-| Balayer une plage / wordlist + résumé des réponses | ✅ | `brute` |
-| **Tests de bornes** (longueur mini/maxi, MTU, overflow) | ⬜ P2 | `brute --lengths` |
-| Fuzzing structuré / mutation + classement des réactions | ⬜ P3 | moteur de mutation |
-| Détection de **crash/déconnexion** pendant l'écriture | ⬜ P2 | surveiller le lien |
+| Write a value (text/hex), optional listening | ✅ | `write` |
+| Sweep a range / wordlist + summary of responses | ✅ | `brute` |
+| **Boundary tests** (min/max length, MTU, overflow) | ⬜ P2 | `brute --lengths` |
+| Structured fuzzing / mutation + ranking of reactions | ⬜ P3 | mutation engine |
+| **Crash/disconnect** detection during a write | ⬜ P2 | monitor the link |
 
-## G. Couche basse / lien (au-delà du client GATT)
+## G. Low layer / link (beyond the GATT client)
 
-| Capacité | État | Cmd / piste |
+| Capability | State | Cmd / lead |
 |---|---|---|
-| MTU négociée | ✅ | `shell mtu` / `--mtu` |
-| **Paramètres de connexion** (interval, latency, timeout) | ⬜ P2 | lire via backend |
-| **PHY** (1M / 2M / coded) | ⬜ P3 | nécessite API bas niveau |
-| Data Length Extension | ⬜ P3 | bas niveau |
-| **HCI brut / mgmt** pour contrôle fin | ⬜ P3 | scapy.layers.bluetooth / D-Bus / btmgmt (cf. mémoire : lib maison possible) |
+| Negotiated MTU | ✅ | `shell mtu` / `--mtu` |
+| **Connection parameters** (interval, latency, timeout) | ⬜ P2 | read via backend |
+| **PHY** (1M / 2M / coded) | ⬜ P3 | requires low-level API |
+| Data Length Extension | ⬜ P3 | low level |
+| **Raw HCI / mgmt** for fine control | ⬜ P3 | scapy.layers.bluetooth / D-Bus / btmgmt (cf. memory: in-house lib possible) |
 
-## H. Identité / vie privée
+## H. Identity / privacy
 
-| Capacité | État | Cmd / piste |
+| Capability | State | Cmd / lead |
 |---|---|---|
-| Spoof de MAC le temps d'une commande | ✅ | `--spoof-mac` (btmgmt) |
-| Choix d'interface | ✅ | `--iface hciN` |
-| Analyse de la stratégie de privacy de la cible (RPA) | ⬜ P2 | cf. A |
+| MAC spoofing for the duration of a command | ✅ | `--spoof-mac` (btmgmt) |
+| Interface selection | ✅ | `--iface hciN` |
+| Analysis of the target's privacy strategy (RPA) | ⬜ P2 | cf. A |
 
-## I. Reporting / exploitation des résultats
+## I. Reporting / using the results
 
-| Capacité | État | Cmd / piste |
+| Capability | State | Cmd / lead |
 |---|---|---|
-| JSON sur `audit` | ✅ | `audit gatt --json` |
-| **Rapport device consolidé** (advertising+GATT+audit) | ✅ | `report <mac>` (MD/JSON, lecture seule) |
-| Export Markdown lisible | ✅ | `report --format md` |
-| Export HTML | ⬜ P2 | `report --format html` |
-| Rapport incluant `audit appairage` | ⬜ P2 | `report --pair` |
-| Baseline + comparaison dans le temps | ✅ | `report --diff` ; `report --json` sert de baseline |
+| JSON on `audit` | ✅ | `audit gatt --json` |
+| **Consolidated device report** (advertising+GATT+audit) | ✅ | `report <mac>` (MD/JSON, read-only) |
+| Readable Markdown export | ✅ | `report --format md` |
+| HTML export | ⬜ P2 | `report --format html` |
+| Report including `audit pairing` | ⬜ P2 | `report --pair` |
+| Baseline + comparison over time | ✅ | `report --diff` ; `report --json` serves as a baseline |
 
-## J. Hors scope « client GATT » (🔧 matériel / outils tiers)
+## J. Outside the "GATT client" scope (🔧 hardware / third-party tools)
 
-À **orchestrer**, pas réimplémenter :
+To be **orchestrated**, not reimplemented:
 
-- **Sniffing radio** (capturer l'air, le pairing) → nRF52840 + nRF Sniffer /
-  Ubertooth + Wireshark. L'outil peut documenter/lancer, pas remplacer.
-- **MITM actif** (GATTacker/btlejack-like) → matériel dédié.
-- **Capture/crack SMP** (clés de pairing) → sniffer + outils crypto.
-- **Bluetooth Classic** (SDP, RFCOMM, profils) → pile séparée, phase ultérieure
-  (cf. direction projet). Pas du BLE.
+- **Radio sniffing** (capturing the air, the pairing) → nRF52840 + nRF Sniffer /
+  Ubertooth + Wireshark. The tool can document/launch, not replace.
+- **Active MITM** (GATTacker/btlejack-like) → dedicated hardware.
+- **SMP capture/crack** (pairing keys) → sniffer + crypto tools.
+- **Bluetooth Classic** (SDP, RFCOMM, profiles) → separate stack, later phase
+  (cf. project direction). Not BLE.
 
 ---
 
-## Prochaines étapes suggérées (ordre)
+## Suggested next steps (in order)
 
-1. ✅ **`report <mac>`** (fait) — advertising + GATT + audit en MD/JSON, lecture
-   seule. Le JSON sert de baseline pour le diff.
-2. ✅ **`report --diff baseline.json`** (fait) — rejoue l'analyse et pointe les
-   changements (advertising stable, GATT ajout/retrait/modif, accès par handle) ;
-   code de sortie `2` si différences. Testé sous Windows contre le vrai ESP32.
-3. ✅ **scan passif/actif + lookup Company ID** (fait) — `recon` passif par
-   défaut, `--active` pour les `SCAN_REQ` ; manufacturer data résolue en nom de
-   fabricant (table BT SIG) dans `recon` et `report`. Reste le détail des AD
-   structures brutes (bleak les pré-parse) et le type d'adresse fin/RPA
-   *(mieux côté Linux)*.
-4. **P1 — infos de pairing SMP** (méthode, LESC vs legacy, key size) dans
-   `audit appairage`. *(dépend de BlueZ ⇒ Linux)*
-5. **P2** : descripteurs audités (pas que listés), multi-`listen`, bornes de
-   `brute`, `report --format html`, `report --pair`.
+1. ✅ **`report <mac>`** (done) — advertising + GATT + audit in MD/JSON,
+   read-only. The JSON serves as a baseline for the diff.
+2. ✅ **`report --diff baseline.json`** (done) — replays the analysis and points out
+   the changes (advertising stable, GATT additions/removals/changes, access per handle);
+   exit code `2` if there are differences. Tested on Windows against the real ESP32.
+3. ✅ **passive/active scan + Company ID lookup** (done) — `recon` passive by
+   default, `--active` for the `SCAN_REQ`; manufacturer data resolved to a
+   vendor name (BT SIG table) in `recon` and `report`. Still remaining: the detail
+   of the raw AD structures (bleak pre-parses them) and the fine-grained address
+   type/RPA *(better on Linux)*.
+4. **P1 — SMP pairing info** (method, LESC vs legacy, key size) in
+   `audit pairing`. *(depends on BlueZ ⇒ Linux)*
+5. **P2**: audited descriptors (not just listed), multi-`listen`, `brute`
+   boundaries, `report --format html`, `report --pair`.
 
-> Repère plateforme : #4 et le type d'adresse fin demandent **Linux/BlueZ** ;
-> le reste du #3 (AD structures brutes) dépend d'un accès bas niveau.
+> Platform note: #4 and the fine-grained address type require **Linux/BlueZ**;
+> the rest of #3 (raw AD structures) depends on low-level access.
 
-> Garde-fou CTF : tout développement se teste sur handles **non-challenge**
-> (`0x29`, `0x2b`) ou en lecture seule (`recon`/`info`/`listen`/`audit passif|actif|gatt`).
-> Ne jamais lire/divulguer la valeur d'un flag.
+> CTF guard-rail: all development is tested on **non-challenge** handles
+> (`0x29`, `0x2b`) or read-only (`recon`/`info`/`listen`/`audit passive|active|gatt`).
+> Never read/disclose the value of a flag.

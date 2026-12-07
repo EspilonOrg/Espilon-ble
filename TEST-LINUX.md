@@ -1,127 +1,127 @@
-# Checklist — test réel sous Linux (avec adaptateur Bluetooth)
+# Checklist — real-hardware test on Linux (with a Bluetooth adapter)
 
-Ce que WSL **ne peut pas** couvrir (pas de contrôleur BT) et qu'il faut valider
-sur une vraie machine Linux avec un adaptateur Bluetooth 4.0+ allumé.
+What WSL **cannot** cover (no BT controller) and that must be validated on a
+real Linux machine with a Bluetooth 4.0+ adapter switched on.
 
-> Pour la vision d'ensemble (toutes les dimensions d'un audit BLE, l'existant
-> vs le reste à développer) : [AUDIT-COVERAGE.md](AUDIT-COVERAGE.md).
-> Cette checklist-ci valide **l'existant** ; au fur et à mesure que de
-> nouvelles commandes arrivent (ex. `report`, `report --diff`), ajouter leur
-> ligne de test ici.
+> For the big picture (all the dimensions of a BLE audit, what exists
+> vs what remains to be developed): [AUDIT-COVERAGE.md](AUDIT-COVERAGE.md).
+> This checklist validates **what exists**; as new commands arrive
+> (e.g. `report`, `report --diff`), add their test line here.
 
-Cible de référence : BLE CTF ESP32 — MAC `AC:EB:E6:DA:26:8A`, nom `BLECTF_268A`.
+Reference target: BLE CTF ESP32 — MAC `AC:EB:E6:DA:26:8A`, name `BLECTF_268A`.
 
-> ⚠️ **Pas de spoil du CTF.** Pour tout ce qui écrit/teste sur la cible, se
-> limiter aux handles **non-challenge** : `0x29` (score) et `0x2b` (submit).
-> `recon`, `info`, `listen` et `audit passif|actif|gatt` sont OK partout.
-> Ne jamais lire/divulguer la valeur d'un handle de flag.
+> ⚠️ **No CTF spoilers.** For anything that writes to / tests the target, stick
+> to the **non-challenge** handles: `0x29` (score) and `0x2b` (submit).
+> `recon`, `info`, `listen` and `audit passive|active|gatt` are OK everywhere.
+> Never read/disclose the value of a flag handle.
 
 ---
 
-## 0. Environnement
+## 0. Environment
 
-- [ ] `./install.sh --dry-run` → vérifie et n'installe rien, résumé cohérent
-- [ ] `./install.sh` → crée `.venv/`, installe bleak, confirmations `[y/N]` OK
-- [ ] `python ble_tools.py doctor` → **tout `✓`**, code sortie `0`
-      (sinon suivre les messages : `bluez`, `systemctl enable --now bluetooth`,
-      `rfkill unblock bluetooth`, groupe `bluetooth`)
-- [ ] `echo $?` après un `doctor` sur machine **sans** adaptateur → `1` (bloquant)
+- [ ] `./install.sh --dry-run` → checks and installs nothing, consistent summary
+- [ ] `./install.sh` → creates `.venv/`, installs bleak, `[y/N]` confirmations OK
+- [ ] `python ble_tools.py doctor` → **everything `✓`**, exit code `0`
+      (otherwise follow the messages: `bluez`, `systemctl enable --now bluetooth`,
+      `rfkill unblock bluetooth`, `bluetooth` group)
+- [ ] `echo $?` after a `doctor` on a machine **without** an adapter → `1` (blocking)
 
-## 1. Backend bleak (défaut) — sans root
+## 1. bleak backend (default) — without root
 
-> **Scan passif & BlueZ experimental.** Sous Linux, le scan passif (défaut de
-> `recon`) exige que BlueZ tourne en mode expérimental (API Advertisement
-> Monitor) : `Experimental = true` dans `/etc/bluetooth/main.conf` puis
-> `sudo systemctl restart bluetooth`. Sinon, `recon` affiche la marche à suivre
-> et bascule sur `recon --active`. `doctor` indique l'état du mode expérimental.
+> **Passive scan & BlueZ experimental.** On Linux, the passive scan (the default
+> for `recon`) requires BlueZ to run in experimental mode (Advertisement Monitor
+> API): `Experimental = true` in `/etc/bluetooth/main.conf`, then
+> `sudo systemctl restart bluetooth`. Otherwise, `recon` prints the steps to
+> follow and falls back to `recon --active`. `doctor` reports the state of
+> experimental mode.
 
-- [x] `python ble_tools.py recon --active` → l'ESP32 apparaît (`BLECTF_268A`)
-      *(validé matériel 2026-12-01 ; `recon` passif OK une fois experimental activé)*
-- [x] `python ble_tools.py recon AC:EB:E6:DA:26:8A --active` → détail des annonces
-      *(validé matériel 2026-12-01 : type d'adresse classifié « public », UUID
-      0x00ff rangé en 16 bits, tx power -21 dBm ; branches random/appearance/32-128
-      bits testées en unitaire)*
-- [x] `python ble_tools.py info AC:EB:E6:DA:26:8A` → table GATT (services, chars, props)
-      *(validé matériel 2026-12-01 ; corrige un crash `tabulate` sous tabulate 0.9.0)*
-- [x] `python ble_tools.py read AC:EB:E6:DA:26:8A 0x29` → lit le score
-      *(validé via `shell` 2026-12-01 → `Score:15/20`)*
-- [x] `python ble_tools.py listen AC:EB:E6:DA:26:8A 0x3f -t 8` → souscription OK,
-      écoute puis sortie propre *(validé 2026-12-01 ; pas de notif spontanée sur
-      cette épreuve, le mécanisme d'écoute fonctionne sans crash)*
-- [ ] `python ble_tools.py write AC:EB:E6:DA:26:8A 0x2b -d "test"` → écriture acceptée
-      (handle submit, pas un flag)
+- [x] `python ble_tools.py recon --active` → the ESP32 appears (`BLECTF_268A`)
+      *(hardware-validated 2026-12-01; passive `recon` OK once experimental is enabled)*
+- [x] `python ble_tools.py recon AC:EB:E6:DA:26:8A --active` → advertisement detail
+      *(hardware-validated 2026-12-01: address type classified as "public", UUID
+      0x00ff filed under 16 bits, tx power -21 dBm; random/appearance/32-128
+      bit branches covered by unit tests)*
+- [x] `python ble_tools.py info AC:EB:E6:DA:26:8A` → GATT table (services, chars, props)
+      *(hardware-validated 2026-12-01; fixes a `tabulate` crash under tabulate 0.9.0)*
+- [x] `python ble_tools.py read AC:EB:E6:DA:26:8A 0x29` → reads the score
+      *(validated via `shell` 2026-12-01 → `Score:15/20`)*
+- [x] `python ble_tools.py listen AC:EB:E6:DA:26:8A 0x3f -t 8` → subscription OK,
+      listens then exits cleanly *(validated 2026-12-01; no spontaneous notification on
+      this challenge, the listening mechanism works without crashing)*
+- [ ] `python ble_tools.py write AC:EB:E6:DA:26:8A 0x2b -d "test"` → write accepted
+      (submit handle, not a flag)
 
-## 2. audit — escalade par niveaux
+## 2. audit — escalation by levels
 
-- [ ] `python ble_tools.py audit passif AC:EB:E6:DA:26:8A` → bannière 🟢, écoute
-      advertising, **aucune connexion** ouverte
-- [ ] `python ble_tools.py audit actif AC:EB:E6:DA:26:8A` → bannière 🟡, scan
-      actif (`SCAN_REQ`), toujours pas de connexion
-- [x] `python ble_tools.py audit gatt AC:EB:E6:DA:26:8A` → chaque char classée
-      (clair / protégé, mapping erreurs ATT : 0x05, 0x08, 0x0c, 0x0f)
-      *(validé matériel 2026-12-01 : 24 en clair / 0 protégée, lecture seule)*
-- [ ] `python ble_tools.py audit passif,gatt AC:EB:E6:DA:26:8A` → les deux phases
-      (scan puis table GATT) à la suite *(nécessite le mode passif = BlueZ experimental)*
-- [x] `python ble_tools.py audit gatt AC:EB:E6:DA:26:8A --json` → JSON par niveau
-      bien formé ; bannières/`[INFO]` sur **stderr** (stdout = JSON pur)
-      *(validé matériel 2026-12-01 : stdout = JSON valide (clé `gatt`), bannières stderr)*
-- [x] `python ble_tools.py audit gatt AC:EB:E6:DA:26:8A --descripteurs` → section
-      « descripteurs » : CCCD/User Desc/Presentation Format/Ext Props décodés
-      *(validé matériel 2026-12-01 : 5 CCCD sur la cible ; JSON `gatt_descripteurs` ;
-      autres décodeurs en test unitaire)*
-- [ ] `python ble_tools.py audit ecriture AC:EB:E6:DA:26:8A` → **[REFUS]** (pas de
-      handle) ; puis `audit ecriture AC:EB:E6:DA:26:8A 0x2b --probe-data test`
-      → probe d'écriture sur le handle submit (pas un flag)
+- [ ] `python ble_tools.py audit passive AC:EB:E6:DA:26:8A` → 🟢 banner, listens to
+      advertising, **no connection** opened
+- [ ] `python ble_tools.py audit active AC:EB:E6:DA:26:8A` → 🟡 banner, active scan
+      (`SCAN_REQ`), still no connection
+- [x] `python ble_tools.py audit gatt AC:EB:E6:DA:26:8A` → each char classified
+      (cleartext / protected, ATT error mapping: 0x05, 0x08, 0x0c, 0x0f)
+      *(hardware-validated 2026-12-01: 24 cleartext / 0 protected, read-only)*
+- [ ] `python ble_tools.py audit passive,gatt AC:EB:E6:DA:26:8A` → both phases
+      (scan then GATT table) in sequence *(requires passive mode = BlueZ experimental)*
+- [x] `python ble_tools.py audit gatt AC:EB:E6:DA:26:8A --json` → well-formed JSON
+      per level; banners/`[INFO]` on **stderr** (stdout = pure JSON)
+      *(hardware-validated 2026-12-01: stdout = valid JSON (`gatt` key), banners on stderr)*
+- [x] `python ble_tools.py audit gatt AC:EB:E6:DA:26:8A --descriptors` → a
+      "descriptors" section: CCCD/User Desc/Presentation Format/Ext Props decoded
+      *(hardware-validated 2026-12-01: 5 CCCDs on the target; JSON `gatt_descriptors`;
+      other decoders covered by unit tests)*
+- [ ] `python ble_tools.py audit write AC:EB:E6:DA:26:8A` → **[REFUSED]** (no
+      handle); then `audit write AC:EB:E6:DA:26:8A 0x2b --probe-data test`
+      → write probe on the submit handle (not a flag)
 
-## 3. audit appairage (appairage SMP, bleak uniquement)
+## 3. audit pairing (SMP pairing, bleak only)
 
-- [x] `python ble_tools.py audit appairage AC:EB:E6:DA:26:8A`
-      → avant / appairage / après / diff des chars débloquées
-      *(validé matériel 2026-12-01 : la cible n'impose aucune sécurité — 0 char
-      protégée — donc BlueZ refuse l'appairage (`AuthenticationCanceled`) ; le
-      tool affiche le refus enrichi sans crash, pas de diff car rien à débloquer)*
-- [x] `python ble_tools.py unpair AC:EB:E6:DA:26:8A` → revient à l'état non appairé
-      *(validé 2026-12-01 ; corrige un crash `AssertionError` bleak : unpair ne
-      doit pas ouvrir de connexion, et « device not found » = rien à dés-appairer)*
-- [ ] `sudo python ble_tools.py audit appairage <mac> --smp` → section « SMP
-      (btmon) » avec méthode / SC-vs-Legacy / taille de clé. btmon exige root ;
-      l'outil rajoute le site-packages --user au path (SUDO_USER) pour retrouver
-      bleak sous sudo. **À faire sur un appareil qui impose SMP** (la cible CTF
-      refuse l'appairage → rien à capturer). Parser unit-testé ; path-fix +
-      message pas-root validés.
-- [ ] `python ble_tools.py audit appairage --backend bluepy AC:EB:E6:DA:26:8A`
-      → **refus enrichi** (recette `bluetoothctl`), pas de crash
+- [x] `python ble_tools.py audit pairing AC:EB:E6:DA:26:8A`
+      → before / pairing / after / diff of the unlocked chars
+      *(hardware-validated 2026-12-01: the target enforces no security — 0 protected
+      char — so BlueZ refuses the pairing (`AuthenticationCanceled`); the tool shows
+      the enriched refusal without crashing, no diff since there is nothing to unlock)*
+- [x] `python ble_tools.py unpair AC:EB:E6:DA:26:8A` → returns to the unpaired state
+      *(validated 2026-12-01; fixes a bleak `AssertionError` crash: unpair must not
+      open a connection, and "device not found" = nothing to unpair)*
+- [ ] `sudo python ble_tools.py audit pairing <mac> --smp` → "SMP (btmon)"
+      section with method / SC-vs-Legacy / key size. btmon requires root;
+      the tool adds the --user site-packages to the path (SUDO_USER) to find
+      bleak under sudo. **To be done on a device that enforces SMP** (the CTF
+      target refuses pairing → nothing to capture). Parser unit-tested; path-fix +
+      not-root message validated.
+- [ ] `python ble_tools.py audit pairing --backend bluepy AC:EB:E6:DA:26:8A`
+      → **enriched refusal** (`bluetoothctl` recipe), no crash
 
-## 4. Backend bluepy (optionnel, bas niveau)
+## 4. bluepy backend (optional, low level)
 
-- [ ] `./install.sh --with-bluepy` → compile `bluepy-helper` (libglib2.0-dev),
-      `setcap` appliqué
-- [ ] `python ble_tools.py doctor --backend bluepy` → `bluepy présent ✓`
-- [ ] `python ble_tools.py --backend bluepy info AC:EB:E6:DA:26:8A` → table GATT
-      (vérifier le mapping handles bleak vs gatttool)
+- [ ] `./install.sh --with-bluepy` → compiles `bluepy-helper` (libglib2.0-dev),
+      `setcap` applied
+- [ ] `python ble_tools.py doctor --backend bluepy` → `bluepy present ✓`
+- [ ] `python ble_tools.py --backend bluepy info AC:EB:E6:DA:26:8A` → GATT table
+      (check the bleak vs gatttool handle mapping)
 - [ ] `python ble_tools.py --backend bluepy read AC:EB:E6:DA:26:8A 0x29`
 
-## 5. Packaging global (pipx)
+## 5. Global packaging (pipx)
 
-- [ ] `pipx install .` → commande `ble-tools` dispo hors venv
-- [ ] `ble-tools doctor` → identique à la version venv
-- [ ] `pipx install '.[bluepy]'` → tire bluepy (compilation C)
-- [ ] `pipx uninstall ble-tools` → se désinstalle proprement
+- [ ] `pipx install .` → `ble-tools` command available outside the venv
+- [ ] `ble-tools doctor` → identical to the venv version
+- [ ] `pipx install '.[bluepy]'` → pulls in bluepy (C compilation)
+- [ ] `pipx uninstall ble-tools` → uninstalls cleanly
 
-## 6. Shell interactif & options
+## 6. Interactive shell & options
 
 - [x] `python ble_tools.py shell AC:EB:E6:DA:26:8A` → `info`, `read 0x29`,
-      `audit gatt`, `mtu`, `quit` sur une seule connexion
-      *(validé matériel 2026-12-01 : connexion unique, `info` + `read 0x29`
-      (Score:15/20) + `quit` OK. ⚠️ `UserWarning` bleak « default MTU value »
-      s'affiche — cosmétique, à nettoyer, cf. NEXT-SESSION)*
-- [ ] `--spoof-mac` (si `btmgmt` présent) → MAC changée le temps de la commande
-- [ ] `--iface hci1` (si 2e adaptateur) → bonne interface utilisée
+      `audit gatt`, `mtu`, `quit` over a single connection
+      *(hardware-validated 2026-12-01: single connection, `info` + `read 0x29`
+      (Score:15/20) + `quit` OK. ⚠️ bleak `UserWarning` "default MTU value"
+      shows up — cosmetic, to be cleaned up, cf. NEXT-SESSION)*
+- [ ] `--spoof-mac` (if `btmgmt` present) → MAC changed for the duration of the command
+- [ ] `--iface hci1` (if a 2nd adapter) → correct interface used
 
 ---
 
-### Déjà validé sous WSL (ne pas refaire)
+### Already validated under WSL (do not redo)
 
-- `doctor` branche Linux (messages/codes retour), `py_compile`.
-- Build `pyproject.toml` → wheel + script console `ble-tools`.
-- Résolution des deps (bleak+dbus-fast) et de l'extra `[bluepy]`.
+- `doctor` Linux branch (messages/return codes), `py_compile`.
+- Build `pyproject.toml` → wheel + `ble-tools` console script.
+- Dependency resolution (bleak+dbus-fast) and the `[bluepy]` extra.

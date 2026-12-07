@@ -5,24 +5,47 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "ble-tools"
 version = "0.1.0"
-description = "Outils de pentest BLE en ligne de commande : recon, info, read/write, listen, brute, audit, pair. Backend bleak (défaut), bluepy en option sous Linux."
+description = "Command-line BLE pentest tools: recon, info, read/write, listen, brute, audit, pair. bleak backend (default), bluepy optional on Linux."
 readme = "README.md"
 requires-python = ">=3.10"
+authors = [
+    { name = "LighTender" },
+]
+license = { text = "MIT" }
+keywords = ["ble", "bluetooth", "bluetooth-low-energy", "pentest", "security", "gatt", "bleak"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: Information Technology",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: MacOS",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Topic :: Security",
+    "Topic :: System :: Networking",
+]
 dependencies = [
-    "bleak",
-    "tabulate",
+    "bleak>=0.21",
+    "tabulate>=0.9",
 ]
 
 [project.optional-dependencies]
-# Backend bas niveau Linux (compilation C requise : libglib2.0-dev).
+# Low-level Linux backend (C compilation required: libglib2.0-dev).
 bluepy = ["bluepy"]
-# Interface web locale (ble_web.py) : se lance depuis le dossier du dépôt
-# (ble_web.html doit être à côté).
+# Local web interface (ble_web.py): runs from the repo folder
+# (ble_web.html must sit next to it).
 web = ["aiohttp"]
+
+[project.urls]
+Homepage = "https://github.com/LighTend3r/ble_tool"
+Repository = "https://github.com/LighTend3r/ble_tool"
+Issues = "https://github.com/LighTend3r/ble_tool/issues"
 
 [project.scripts]
 ble-tools = "ble_tools:cli"
 
 [tool.setuptools]
-# Projet en modules plats (pas de package) : on liste les fichiers à installer.
+# Flat-module project (no package): we list the files to install.
 py-modules = ["ble_tools", "bluepy_backend", "ble_web"]

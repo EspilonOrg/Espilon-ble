@@ -1,174 +1,190 @@
 # ble_tools.py
 
-Petit outil en ligne de commande pour explorer et manipuler des périphériques
-Bluetooth Low Energy (BLE). Il repose par défaut sur
-[bleak](https://github.com/hbldh/bleak) et fonctionne sous **Windows**,
-**Linux** et **macOS**. Sous Linux, il peut aussi utiliser
-[bluepy](https://github.com/IanHarvey/bluepy) (`--backend bluepy`), qui
-permet ce que bleak ne fait pas : choisir la MTU et recevoir les
-notifications non annoncées.
+A small command-line tool for exploring and manipulating Bluetooth Low Energy
+(BLE) devices. By default it relies on
+[bleak](https://github.com/hbldh/bleak) and works on **Windows**,
+**Linux** and **macOS**. On Linux, it can also use
+[bluepy](https://github.com/IanHarvey/bluepy) (`--backend bluepy`), which
+enables what bleak cannot do: choosing the MTU and receiving unadvertised
+notifications.
 
-Il a été écrit pour le BLE CTF de ce dépôt, mais marche avec n'importe quel
-périphérique BLE.
+It was written for this repository's BLE CTF, but works with any BLE device.
 
-**Pour aller plus loin :** [AUDIT-COVERAGE.md](AUDIT-COVERAGE.md) (carte de
-couverture d'un audit BLE complet + roadmap) et
-[TEST-LINUX.md](TEST-LINUX.md) (checklist de test réel sous Linux).
+> ## ⚠️ Legal and responsible use
+>
+> `ble_tools.py` is a **security testing** tool. Some commands
+> (`write`, `brute`, `audit`, `pair`) actively modify a device's state
+> or attempt to force access to it.
+>
+> **Only use this tool on BLE devices that you own, or for which you hold
+> explicit written authorization from the owner.**
+> Scanning, querying or writing to third-party devices without permission may
+> be illegal in your jurisdiction and expose you to civil and criminal
+> liability.
+>
+> The authors and contributors disclaim all responsibility for any abusive or
+> illegal use. By using this tool, you acknowledge that you are solely
+> responsible for complying with applicable laws.
+
+**Going further:** [AUDIT-COVERAGE.md](AUDIT-COVERAGE.md) (coverage map of a
+full BLE audit + roadmap) and
+[TEST-LINUX.md](TEST-LINUX.md) (real-world testing checklist on Linux).
 
 ---
 
-## Sommaire
+## Contents
 
 - [Installation](#installation)
-- [Vue d'ensemble](#vue-densemble)
-- [Options globales](#options-globales)
-- [Backends : bleak ou bluepy](#backends--bleak-ou-bluepy)
-- [Commandes](#commandes)
-  - [recon : scanner](#recon--scanner)
-  - [info : lister services et caractéristiques](#info--lister-services-et-caractéristiques)
-  - [read : lire](#read--lire)
-  - [write : écrire](#write--écrire)
-  - [listen : écouter les notifications](#listen--écouter-les-notifications)
-  - [brute : essayer une plage de valeurs](#brute--essayer-une-plage-de-valeurs)
-  - [audit : escalade par niveaux](#audit--escalade-par-niveaux)
-  - [pair / unpair : appairage](#pair--unpair--appairage)
-  - [shell : session interactive](#shell--session-interactive)
-  - [report : rapport consolidé](#report--rapport-consolidé)
-  - [doctor : diagnostiquer l'environnement](#doctor--diagnostiquer-lenvironnement)
-- [Interface web (ble_web.py)](#interface-web-ble_webpy)
-- [Handles : bleak vs gatttool](#handles--bleak-vs-gatttool)
-- [Désigner une cible](#désigner-une-cible)
-- [Format des valeurs](#format-des-valeurs)
-- [Limites selon la plateforme](#limites-selon-la-plateforme)
-- [Dépannage](#dépannage)
-- [Écrire ses propres scripts](#écrire-ses-propres-scripts)
+- [Overview](#overview)
+- [Global options](#global-options)
+- [Backends: bleak or bluepy](#backends-bleak-or-bluepy)
+- [Commands](#commands)
+  - [recon: scan](#recon-scan)
+  - [info: list services and characteristics](#info-list-services-and-characteristics)
+  - [read: read a value](#read-read-a-value)
+  - [write: write a value](#write-write-a-value)
+  - [listen: listen for notifications](#listen-listen-for-notifications)
+  - [brute: try a range of values](#brute-try-a-range-of-values)
+  - [audit: escalation by level](#audit-escalation-by-level)
+  - [pair / unpair: pairing](#pair--unpair-pairing)
+  - [shell: interactive session](#shell-interactive-session)
+  - [report: consolidated report](#report-consolidated-report)
+  - [doctor: diagnose the environment](#doctor-diagnose-the-environment)
+- [Web interface (ble_web.py)](#web-interface-ble_webpy)
+- [Handles: bleak vs gatttool](#handles-bleak-vs-gatttool)
+- [Choosing a target](#choosing-a-target)
+- [Value format](#value-format)
+- [Platform limitations](#platform-limitations)
+- [Troubleshooting](#troubleshooting)
+- [Writing your own scripts](#writing-your-own-scripts)
 
 ---
 
 ## Installation
 
-Python 3.10 ou plus récent.
+Python 3.10 or newer.
 
-### Linux — script d'installation (recommandé)
+### Linux - installation script (recommended)
 
-Un `install.sh` **vérifie** les prérequis (Python, BlueZ, service, adaptateur,
-permissions), **dit quoi installer** et **demande confirmation `[y/N]`** à
-chaque étape. Il crée un venv `.venv/` dans le dépôt et y installe bleak.
+An `install.sh` script **checks** the prerequisites (Python, BlueZ, service,
+adapter, permissions), **says what to install** and **asks for `[y/N]`
+confirmation** at each step. It creates a `.venv/` venv in the repository and
+installs bleak into it.
 
 ```
-./install.sh              # vérifie et installe (confirmation à chaque étape)
-./install.sh --dry-run    # vérifie seulement, n'installe rien
-./install.sh --yes        # accepte tout automatiquement
-./install.sh --with-bluepy  # propose aussi le backend bluepy (optionnel)
+./install.sh              # check and install (confirmation at each step)
+./install.sh --dry-run    # check only, install nothing
+./install.sh --yes        # accept everything automatically
+./install.sh --with-bluepy  # also offer the bluepy backend (optional)
 ```
 
-Puis :
+Then:
 
 ```
 .venv/bin/python ble_tools.py recon
-# ou : source .venv/bin/activate ; python ble_tools.py -h
+# or: source .venv/bin/activate ; python ble_tools.py -h
 ```
 
-Avec le backend **bleak** (défaut), le scan, la connexion et l'appairage
-marchent **sans root**.
+With the **bleak** backend (default), scanning, connecting and pairing work
+**without root**.
 
-En cas de doute, `ble_tools.py doctor` vérifie l'environnement (Python,
-backends, BlueZ, service, adaptateur) sans se connecter à rien.
+When in doubt, `ble_tools.py doctor` checks the environment (Python,
+backends, BlueZ, service, adapter) without connecting to anything.
 
-### Installation globale avec pipx
+### Global installation with pipx
 
-Pour disposer d'une commande `ble-tools` partout (hors venv) :
+To have a `ble-tools` command available everywhere (outside the venv):
 
 ```
-pipx install .            # commande « ble-tools » globale
-pipx install '.[bluepy]'  # + backend bluepy (Linux, compilation C requise)
+pipx install .            # global "ble-tools" command
+pipx install '.[bluepy]'  # + bluepy backend (Linux, C compilation required)
 ble-tools doctor
 ```
 
-### Windows / macOS (ou install manuelle)
+### Windows / macOS (or manual install)
 
 ```
 pip install bleak tabulate
-python ble_tools.py <commande> ...
+python ble_tools.py <command> ...
 ```
 
-Sous Windows, il faut un adaptateur Bluetooth 4.0+ activé ; aucun pilote
-particulier n'est nécessaire. (Sous Linux / macOS en manuel :
+On Windows, you need an enabled Bluetooth 4.0+ adapter; no particular driver
+is required. (On Linux / macOS manually:
 `python3 ble_tools.py ...`.)
 
-### Backend bluepy (Linux, optionnel, bas niveau)
+### bluepy backend (Linux, optional, low-level)
 
-[bluepy](#backends--bleak-ou-bluepy) ne gère pas l'appairage et demande une
-compilation C. `./install.sh --with-bluepy` s'en occupe, ou à la main :
+[bluepy](#backends-bleak-or-bluepy) does not handle pairing and requires a
+C compilation. `./install.sh --with-bluepy` takes care of it, or by hand:
 
 ```
 sudo apt install libglib2.0-dev
 pip install bluepy tabulate
 ```
 
-bleak n'est alors pas obligatoire : sans lui, seul `--backend bluepy` marche.
+bleak is then not mandatory: without it, only `--backend bluepy` works.
 
 ---
 
-## Vue d'ensemble
+## Overview
 
-| Commande | Rôle | Connexion |
+| Command | Role | Connection |
 |---|---|---|
-| `recon` | Scanner les appareils à portée, ou détailler les annonces d'un appareil | Non (scan passif) |
-| `info` | Lister services, caractéristiques, propriétés et valeurs | Oui |
-| `read` | Lire une caractéristique ou un descripteur (une fois, ou N fois avec `-n`) | Oui |
-| `write` | Écrire une valeur (texte ou hex), avec écoute optionnelle | Oui |
-| `listen` | S'abonner aux notifications / indications | Oui |
-| `brute` | Essayer toutes les valeurs d'une plage (ou d'une wordlist) et résumer les réponses obtenues | Oui (une seule) |
-| `audit` | Tester l'accès réel à chaque caractéristique et classer la réponse ATT (clair vs protégé) | Oui |
-| `pair` / `unpair` | Appairer (SMP) pour chiffrer le lien, ou supprimer l'appairage ; à encadrer de deux `audit` pour comparer | Oui |
-| `shell` | Session interactive : `info`, `read`, `write`, `listen`, `brute`, `audit`, `pair`, `unpair` sur une seule connexion | Oui (une seule) |
-| `report` | Rapport consolidé d'un appareil (advertising + GATT + audit) en Markdown, JSON ou HTML ; lecture seule (sauf `--pair`) | Oui |
-| `doctor` | Diagnostiquer l'environnement (Python, backends, BlueZ, service, adaptateur) | Non (ne se connecte à rien) |
+| `recon` | Scan devices in range, or detail a device's advertisements | No (passive scan) |
+| `info` | List services, characteristics, properties and values | Yes |
+| `read` | Read a characteristic or descriptor (once, or N times with `-n`) | Yes |
+| `write` | Write a value (text or hex), with optional listening | Yes |
+| `listen` | Subscribe to notifications / indications | Yes |
+| `brute` | Try every value in a range (or a wordlist) and summarize the responses obtained | Yes (a single one) |
+| `audit` | Test actual access to each characteristic and classify the ATT response (clear vs protected) | Yes |
+| `pair` / `unpair` | Pair (SMP) to encrypt the link, or remove pairing; to be bracketed by two `audit` runs for comparison | Yes |
+| `shell` | Interactive session: `info`, `read`, `write`, `listen`, `brute`, `audit`, `pair`, `unpair` on a single connection | Yes (a single one) |
+| `report` | Consolidated report of a device (advertising + GATT + audit) in Markdown, JSON or HTML; read-only (except `--pair`) | Yes |
+| `doctor` | Diagnose the environment (Python, backends, BlueZ, service, adapter) | No (connects to nothing) |
 
-En ligne de commande, chaque commande qui se connecte ouvre **sa propre
-connexion**, fait son travail puis se déconnecte. Compter environ 1 à 3
-secondes par appel. Le mode [`shell`](#shell--session-interactive) garde au
-contraire la connexion ouverte entre les commandes.
+On the command line, each command that connects opens **its own
+connection**, does its work, then disconnects. Count roughly 1 to 3
+seconds per call. The [`shell`](#shell-interactive-session) mode, by
+contrast, keeps the connection open between commands.
 
-### Quelle commande quand ?
+### Which command when?
 
-Les commandes se rangent en **trois familles** :
+The commands fall into **three families**:
 
-- **Briques** — une opération BLE précise : `recon` (annonces), `info`
-  (structure GATT), `read` / `write` / `listen` / `brute` (sur une
-  caractéristique). C'est ce qu'on utilise pour explorer et agir pas à pas.
-- **Vue pentest** — [`audit`](#audit--escalade-par-niveaux) : l'**échelle
-  d'engagement** `passif → actif → gatt → appairage → écriture`, du moins au
-  plus intrusif. À utiliser en interactif pour voir *ce qu'on peut faire* et *à
-  quel point on est intrusif*, en montant les niveaux un à un.
-- **Snapshot** — [`report`](#report--rapport-consolidé) : un **document
-  consolidé** (advertising + structure + audit d'accès) en Markdown / JSON /
-  HTML, pour archiver, partager ou comparer (`--diff`).
+- **Building blocks** - one specific BLE operation: `recon` (advertisements),
+  `info` (GATT structure), `read` / `write` / `listen` / `brute` (on a
+  characteristic). This is what you use to explore and act step by step.
+- **Pentest view** - [`audit`](#audit-escalation-by-level): the **engagement
+  ladder** `passive → active → gatt → pairing → write`, from least to
+  most intrusive. To be used interactively to see *what you can do* and *how
+  intrusive you are being*, climbing the levels one by one.
+- **Snapshot** - [`report`](#report-consolidated-report): a **consolidated
+  document** (advertising + structure + access audit) in Markdown / JSON /
+  HTML, to archive, share or compare (`--diff`).
 
-**`audit` et `report` font-ils double emploi ?** Non. Ils partagent le **même
-moteur** d'audit d'accès (chaque caractéristique est lue une fois, puis classée
-*clair* / *protégée*), mais avec deux intentions : `report` ≈ `recon` + `info` +
-`audit gatt` empaquetés en un **livrable** lecture seule ; `audit` est la vue
-**interactive et progressive**. Rien n'est refait en double dans une exécution,
-et une seule connexion sert par commande.
+**Do `audit` and `report` overlap?** No. They share the **same access-audit
+engine** (each characteristic is read once, then classified
+*clear* / *protected*), but with two intents: `report` ≈ `recon` + `info` +
+`audit gatt` packaged into a read-only **deliverable**; `audit` is the
+**interactive and progressive** view. Nothing is done twice in a single run,
+and a single connection serves each command.
 
-Décider vite :
+Deciding quickly:
 
-| Je veux… | Commande |
+| I want to... | Command |
 |---|---|
-| voir qui est à portée | `recon` |
-| voir les services / caractéristiques d'un appareil | `info` |
-| lire ou écrire une valeur précise | `read` / `write` |
-| suivre des notifications (une ou plusieurs) | `listen` |
-| trouver une valeur par force brute, ou sonder des longueurs | `brute` (`--lengths`) |
-| savoir ce qui est accessible sans puis avec appairage | `audit gatt` puis `audit appairage` |
-| un rapport à garder / partager / comparer | `report` (`--format html`, `--diff`) |
-| trouver des attributs **cachés** (hors découverte) | `audit sweep` (bluepy auto) |
-| enchaîner plusieurs commandes sans reconnecter | `shell` |
-| vérifier que l'environnement est prêt | `doctor` |
+| see who is in range | `recon` |
+| see a device's services / characteristics | `info` |
+| read or write a specific value | `read` / `write` |
+| follow notifications (one or several) | `listen` |
+| find a value by brute force, or probe lengths | `brute` (`--lengths`) |
+| know what is accessible without and then with pairing | `audit gatt` then `audit pairing` |
+| a report to keep / share / compare | `report` (`--format html`, `--diff`) |
+| find **hidden** attributes (outside discovery) | `audit sweep` (bluepy auto) |
+| chain several commands without reconnecting | `shell` |
+| check that the environment is ready | `doctor` |
 
-Aide intégrée :
+Built-in help:
 
 ```
 python ble_tools.py -h
@@ -177,9 +193,9 @@ python ble_tools.py write -h
 
 ---
 
-## Options globales
+## Global options
 
-Elles se placent **avant** la commande :
+They go **before** the command:
 
 ```
 python ble_tools.py --no-cache info AC:EB:E6:DA:26:8A
@@ -187,24 +203,24 @@ python ble_tools.py --no-cache info AC:EB:E6:DA:26:8A
 
 | Option | Description |
 |---|---|
-| `--backend bleak\|bluepy` | Pile BLE utilisée (défaut : `bleak`). `bluepy` n'est accepté que sous Linux, voir [backends](#backends--bleak-ou-bluepy). |
-| `--connect-timeout SECONDES` | Délai maximal de connexion (défaut : 20 s). |
-| `--no-cache` | Windows : ignore le cache GATT et redécouvre les services. Utile après avoir reflashé un appareil dont la table GATT a changé. |
-| `--mtu N` | Avec bluepy : demande la MTU `N` à l'appareil et affiche celle qu'il accepte. Avec bleak : la MTU **ne peut pas** être choisie, l'outil affiche la MTU négociée et prévient si elle diffère de `N` (voir [limites](#limites-selon-la-plateforme)). |
-| `--spoof-mac XX:XX:XX:XX:XX:XX` | **Linux uniquement.** Change temporairement l'adresse MAC de l'adaptateur (via `btmgmt`, nécessite `sudo`). |
-| `--iface 0` | **Linux uniquement.** Adaptateur à utiliser : `0`, `hci0` ou `/dev/hci0` (défaut : `0`). |
+| `--backend bleak\|bluepy` | BLE stack used (default: `bleak`). `bluepy` is only accepted on Linux, see [backends](#backends-bleak-or-bluepy). |
+| `--connect-timeout SECONDS` | Maximum connection delay (default: 20 s). |
+| `--no-cache` | Windows: ignore the GATT cache and rediscover services. Useful after reflashing a device whose GATT table has changed. |
+| `--mtu N` | With bluepy: request MTU `N` from the device and display the one it accepts. With bleak: the MTU **cannot** be chosen, the tool displays the negotiated MTU and warns if it differs from `N` (see [limitations](#platform-limitations)). |
+| `--spoof-mac XX:XX:XX:XX:XX:XX` | **Linux only.** Temporarily changes the adapter's MAC address (via `btmgmt`, requires `sudo`). |
+| `--iface 0` | **Linux only.** Adapter to use: `0`, `hci0` or `/dev/hci0` (default: `0`). |
 
 ---
 
-## Backends : bleak ou bluepy
+## Backends: bleak or bluepy
 
-| | bleak (défaut) | bluepy (`--backend bluepy`) |
+| | bleak (default) | bluepy (`--backend bluepy`) |
 |---|---|---|
-| Plateformes | Windows, Linux, macOS | **Linux uniquement** (refusé ailleurs) |
-| Choisir la MTU (`--mtu`) | ❌ négociée par le système | ✅ |
-| Notifications non annoncées | ❌ ignorées | ✅ reçues par `listen` / `write --listen` |
-| Appairage (`pair` / `unpair`) | ✅ | ❌ (passer par `bluetoothctl`) |
-| Droits | aucun | `sudo` pour `recon` (scan) ; la connexion marche sans |
+| Platforms | Windows, Linux, macOS | **Linux only** (refused elsewhere) |
+| Choose the MTU (`--mtu`) | ❌ negotiated by the system | ✅ |
+| Unadvertised notifications | ❌ ignored | ✅ received by `listen` / `write --listen` |
+| Pairing (`pair` / `unpair`) | ✅ | ❌ (use `bluetoothctl`) |
+| Privileges | none | `sudo` for `recon` (scan); connecting works without |
 
 ```
 python3 ble_tools.py read AC:EB:E6:DA:26:8A 0x29
@@ -213,24 +229,24 @@ python3 ble_tools.py --backend bluepy --mtu 100 info AC:EB:E6:DA:26:8A
 python3 ble_tools.py --backend bluepy shell AC:EB:E6:DA:26:8A
 ```
 
-Toutes les commandes (`recon`, `info`, `read`, `write`, `listen`, `brute`,
-`audit`, `shell`) et les handles (déclaration ou valeur) marchent de la même
-façon avec les deux backends. Seul `pair` / `unpair` est réservé à bleak
-(l'appairage bluepy passe par `bluetoothctl`).
+All commands (`recon`, `info`, `read`, `write`, `listen`, `brute`,
+`audit`, `shell`) and handles (declaration or value) work the same
+way with both backends. Only `pair` / `unpair` is reserved for bleak
+(bluepy pairing goes through `bluetoothctl`).
 
-Avec bluepy, la connexion essaie d'abord une adresse publique, puis
-aléatoire. Pour `listen` sur une caractéristique sans `N` / `I`, aucun
-abonnement n'est écrit : l'outil affiche simplement ce que l'appareil envoie
-sur ce handle.
+With bluepy, the connection first tries a public address, then a
+random one. For `listen` on a characteristic without `N` / `I`, no
+subscription is written: the tool simply displays what the device sends
+on that handle.
 
 ---
 
-## Commandes
+## Commands
 
-### recon : scanner
+### recon: scan
 
-Sans adresse : liste tous les appareils vus pendant le scan, triés par signal
-(RSSI) décroissant.
+Without an address: lists every device seen during the scan, sorted by signal
+(RSSI) in descending order.
 
 ```
 python ble_tools.py recon
@@ -239,73 +255,73 @@ python ble_tools.py recon -t 5 -u --full
 
 | Option | Description |
 |---|---|
-| `-t`, `--timeout` | Durée du scan en secondes (défaut : 10). |
-| `-u`, `--hide-unknown` | Masquer les appareils sans nom. |
-| `--full` | Ajouter les colonnes Type d'adresse (public / random) et Connectable. |
-| `--active` | Scan **actif** (émet des `SCAN_REQ`) au lieu du passif par défaut. |
+| `-t`, `--timeout` | Scan duration in seconds (default: 10). |
+| `-u`, `--hide-unknown` | Hide devices without a name. |
+| `--full` | Add the Address type (public / random) and Connectable columns. |
+| `--active` | **Active** scan (sends `SCAN_REQ`) instead of the passive default. |
 
-Par défaut, `recon` fait un **scan passif** : il se contente d'écouter les
-annonces, sans rien émettre. `--active` envoie des `SCAN_REQ` pour solliciter
-un `SCAN_RSP` — utile quand le **nom complet** ou des données en plus n'arrivent
-que dans la réponse de scan. En contrepartie, le scan actif **émet** des paquets
-que la cible reçoit (moins discret). *(bleak uniquement ; `--backend bluepy`
-scanne toujours en actif. Sous Linux/BlueZ, le mode passif passe par l'API
-Advertisement Monitor et exige que BlueZ tourne en **mode expérimental**
-(`Experimental = true` dans `/etc/bluetooth/main.conf` puis redémarrage du
-service) ; sinon `recon` l'indique et bascule sur `--active`. `doctor` montre
-l'état du mode expérimental.)*
+By default, `recon` does a **passive scan**: it just listens to the
+advertisements, without transmitting anything. `--active` sends `SCAN_REQ` to
+solicit a `SCAN_RSP` - useful when the **full name** or extra data only arrive
+in the scan response. In exchange, the active scan **transmits** packets
+that the target receives (less discreet). *(bleak only; `--backend bluepy`
+always scans actively. On Linux/BlueZ, passive mode goes through the
+Advertisement Monitor API and requires BlueZ to run in **experimental mode**
+(`Experimental = true` in `/etc/bluetooth/main.conf` then restart the
+service); otherwise `recon` reports it and falls back to `--active`. `doctor`
+shows the experimental-mode state.)*
 
-Avec une adresse : détaille les paquets d'annonce (advertising) de cet appareil.
+With an address: details the advertising packets of that device.
 
 ```
 python ble_tools.py recon AC:EB:E6:DA:26:8A
 ```
 
 ```
-Adresse       : AC:EB:E6:DA:26:8A
-Nom           : BLECTF_268A
-Type d'adresse: public (assignée IEEE / OUI constructeur)
+Address       : AC:EB:E6:DA:26:8A
+Name          : BLECTF_268A
+Address type  : public (IEEE assigned / vendor OUI)
 Connectable   : True
 Flags         : LE General Discoverable Mode, BR/EDR Not Supported
 Appearance    : -
 RSSI          : -32 dBm
 TX power      : -21 dBm
-UUIDs service :
+Service UUIDs :
   - 16 bits : 0x00ff (custom)
 ```
 
-Les structures AD sont décodées :
+The AD structures are decoded:
 
-- **Type d'adresse** : `public` (assignée IEEE/OUI) ou `random`, avec son
-  sous-type déduit des 2 bits de poids fort — **statique**, **résoluble (RPA)**
-  ou **non-résoluble (NRPA)**.
-- **Appearance** (AD type `0x19`) : décodée en catégorie lisible (téléphone,
-  montre, capteur de fréquence cardiaque…) quand l'appareil l'annonce.
-- **UUIDs de service** groupés par largeur : **16 / 32 / 128 bits** (les UUID
-  128 bits propriétaires affichés en entier).
+- **Address type**: `public` (IEEE/OUI assigned) or `random`, with its
+  subtype inferred from the 2 most significant bits - **static**, **resolvable
+  (RPA)** or **non-resolvable (NRPA)**.
+- **Appearance** (AD type `0x19`): decoded into a readable category (phone,
+  watch, heart rate sensor...) when the device advertises it.
+- **Service UUIDs** grouped by width: **16 / 32 / 128 bits** (proprietary
+  128-bit UUIDs shown in full).
 
-Le nom affiché ici est celui **annoncé** dans l'advertising. Il peut différer
-du *Device Name* exposé dans le serveur GATT (caractéristique `0x2A00`, visible
-avec `info`).
+The name displayed here is the one **advertised** in the advertising. It may
+differ from the *Device Name* exposed in the GATT server (characteristic
+`0x2A00`, visible with `info`).
 
-Si l'appareil émet des *manufacturer data*, le **Company ID** (16 bits) est
-résolu en nom de fabricant à partir d'une table BT SIG courante (Apple,
-Samsung, Microsoft, Espressif, Google…) ; un ID hors table est marqué
-`inconnu` plutôt que deviné :
+If the device transmits *manufacturer data*, the **Company ID** (16 bits) is
+resolved to a manufacturer name from a common BT SIG table (Apple,
+Samsung, Microsoft, Espressif, Google...); an ID not in the table is marked
+`unknown` rather than guessed:
 
 ```
 Manufacturer 0x004c (Apple, Inc.) : 1006411da6d49d68
-Manufacturer 0x05a7 (inconnu) : 3c3b5810f0863092eb
+Manufacturer 0x05a7 (unknown) : 3c3b5810f0863092eb
 ```
 
-La même résolution apparaît dans la section *Appareil* de [`report`](#report--rapport-consolidé).
+The same resolution appears in the *Device* section of [`report`](#report-consolidated-report).
 
 ---
 
-### info : lister services et caractéristiques
+### info: list services and characteristics
 
-Se connecte, énumère tout le serveur GATT et lit chaque caractéristique
-lisible.
+Connects, enumerates the entire GATT server and reads every readable
+characteristic.
 
 ```
 python ble_tools.py info AC:EB:E6:DA:26:8A
@@ -314,15 +330,15 @@ python ble_tools.py info AC:EB:E6:DA:26:8A -c --desc
 
 | Option | Description |
 |---|---|
-| `-c`, `--compact` | Tableau compact, sans ligne de séparation entre les caractéristiques. |
-| `--desc` | Afficher aussi les descripteurs (CCCD, User Description...). |
-| `--all` | UUID complets sur 128 bits et valeurs non tronquées. |
+| `-c`, `--compact` | Compact table, without a separator line between characteristics. |
+| `--desc` | Also display descriptors (CCCD, User Description...). |
+| `--all` | Full 128-bit UUIDs and untruncated values. |
 
-Exemple (`-c`) :
+Example (`-c`):
 
 ```
 ╭──────────────────────────┬───────────────────────────────────┬────────┬──────────┬─────────────┬──────────────────────╮
-│ Service                  │ Caractéristique                   │ Handle │ gatttool │ Props       │ Valeur               │
+│ Service                  │ Characteristic                    │ Handle │ gatttool │ Props       │ Value                │
 ├──────────────────────────┼───────────────────────────────────┼────────┼──────────┼─────────────┼──────────────────────┤
 │ 0x1801 Generic Attribute │ 0x2a05 Service Changed            │ 0x0002 │ 0x0003   │       I     │                      │
 │ 0x1800 Generic Access    │ 0x2a00 Device Name                │ 0x0015 │ 0x0016   │ R           │ ...                  │
@@ -335,760 +351,762 @@ Exemple (`-c`) :
 Props : R=read  W=write  N=notify  I=indicate  B=broadcast  X=extended-properties
 ```
 
-Lecture des colonnes :
+Reading the columns:
 
-- **Service / Caractéristique** : UUID court suivi de son nom officiel (table
-  du Bluetooth SIG fournie par bleak). Les UUID propriétaires sont marqués
-  `(custom)`. Avec `--all`, l'UUID complet est affiché en dessous.
-- **Handle** : handle bleak (déclaration de la caractéristique).
-- **gatttool** : handle de la *valeur*, celui qu'utilisent gatttool, bluepy et
-  la plupart des tutoriels (voir [Handles](#handles--bleak-vs-gatttool)).
-- **Props** : propriétés de la caractéristique, une lettre par propriété, à
-  position fixe pour que les lettres restent alignées d'une ligne à l'autre.
-  La légende sous le tableau ne liste que les propriétés présentes sur
-  l'appareil.
+- **Service / Characteristic**: short UUID followed by its official name
+  (Bluetooth SIG table provided by bleak). Proprietary UUIDs are marked
+  `(custom)`. With `--all`, the full UUID is shown underneath.
+- **Handle**: bleak handle (characteristic declaration).
+- **gatttool**: the *value* handle, the one used by gatttool, bluepy and
+  most tutorials (see [Handles](#handles-bleak-vs-gatttool)).
+- **Props**: the characteristic's properties, one letter per property, at a
+  fixed position so the letters stay aligned from one line to the next.
+  The legend below the table lists only the properties present on
+  the device.
 
-  | Lettre | Propriété | Signification |
+  | Letter | Property | Meaning |
   |---|---|---|
-  | `R` | read | Lecture possible |
-  | `W` | write | Écriture avec réponse (Write Request) |
-  | `w` | write-without-response | Écriture sans réponse (Write Command) |
-  | `N` | notify | Peut envoyer des notifications |
-  | `I` | indicate | Peut envoyer des indications (avec accusé de réception) |
-  | `B` | broadcast | Diffusion |
-  | `S` | authenticated-signed-writes | Écritures signées |
-  | `X` | extended-properties | Propriétés étendues (descripteur `0x2900`) |
-  | `r` | reliable-write | Écriture fiable |
-  | `a` | writable-auxiliaries | Auxiliaires inscriptibles |
+  | `R` | read | Reading possible |
+  | `W` | write | Write with response (Write Request) |
+  | `w` | write-without-response | Write without response (Write Command) |
+  | `N` | notify | Can send notifications |
+  | `I` | indicate | Can send indications (with acknowledgement) |
+  | `B` | broadcast | Broadcast |
+  | `S` | authenticated-signed-writes | Signed writes |
+  | `X` | extended-properties | Extended properties (descriptor `0x2900`) |
+  | `r` | reliable-write | Reliable write |
+  | `a` | writable-auxiliaries | Writable auxiliaries |
 
-- **Valeur** : valeur lue, en texte si elle est imprimable, sinon en hex.
-  Tronquée avec `…` pour tenir dans la largeur du terminal ; `--all` l'affiche
-  en entier.
+- **Value**: the value read, as text if printable, otherwise as hex.
+  Truncated with `…` to fit the terminal width; `--all` shows it
+  in full.
 
-Les services standards présents sur presque tous les appareils :
+The standard services present on almost every device:
 
-| UUID | Nom | Contenu |
+| UUID | Name | Contents |
 |---|---|---|
-| `0x1800` | Generic Access | `0x2A00` Device Name, `0x2A01` Appearance, parfois `0x2A04` (paramètres de connexion), `0x2AA6` (Central Address Resolution) |
+| `0x1800` | Generic Access | `0x2A00` Device Name, `0x2A01` Appearance, sometimes `0x2A04` (connection parameters), `0x2AA6` (Central Address Resolution) |
 | `0x1801` | Generic Attribute | `0x2A05` Service Changed |
 
-Le descripteur `0x2902` (**CCCD**, Client Characteristic Configuration) active
-ou coupe les notifications (`0100`) et indications (`0200`) d'une
-caractéristique. `0000` = rien d'activé.
+The `0x2902` descriptor (**CCCD**, Client Characteristic Configuration) enables
+or disables a characteristic's notifications (`0100`) and indications (`0200`).
+`0000` = nothing enabled.
 
 ---
 
-### read : lire
+### read: read a value
 
 ```
 python ble_tools.py read AC:EB:E6:DA:26:8A 0x29
 python ble_tools.py read AC:EB:E6:DA:26:8A --hex 29
 python ble_tools.py read AC:EB:E6:DA:26:8A --uuid 0000ff01-0000-1000-8000-00805f9b34fb
 python ble_tools.py read AC:EB:E6:DA:26:8A 0x29 -n 1000
-python ble_tools.py read AC:EB:E6:DA:26:8A 0x3b --brut      # lecture ATT brute : valeur seule
-python ble_tools.py read AC:EB:E6:DA:26:8A 0x3b --brut -v   # + décodage (déclaration, CCCD...)
+python ble_tools.py read AC:EB:E6:DA:26:8A 0x3b --raw      # raw ATT read: value only
+python ble_tools.py read AC:EB:E6:DA:26:8A 0x3b --raw -v   # + decoding (declaration, CCCD...)
 ```
 
-Le handle peut être celui de bleak ou celui de gatttool, ou celui d'un
-descripteur (voir [Désigner une cible](#désigner-une-cible)). Les deux numéros
-d'une caractéristique (déclaration et valeur) sont acceptés : l'outil résout
-l'un vers l'autre par la règle GATT (**la valeur suit toujours la déclaration**,
-`handle_valeur = handle_déclaration + 1`) et indique ce qu'il a lu.
+The handle can be the bleak one or the gatttool one, or a descriptor's
+(see [Choosing a target](#choosing-a-target)). Both of a characteristic's
+numbers (declaration and value) are accepted: the tool resolves one to the
+other via the GATT rule (**the value always follows the declaration**,
+`value_handle = declaration_handle + 1`) and indicates what it read.
 
 | Option | Description |
 |---|---|
-| `-n`, `--count N` | Lire N fois **sur la même connexion** (défaut : 1). |
-| `--brut` / `--raw` | **Lecture ATT brute par numéro de handle** (force bluepy, Linux). Contourne la découverte GATT : lit *n'importe quel* handle, **même caché** (ceux révélés par `audit sweep`). Par défaut, affiche **seulement la valeur** du handle demandé. ⚠️ Le handle doit venir **avant** `--brut` (ou via `--hex`) — limitation argparse. |
-| `-v`, `--verbose` | Avec `--brut` : **décode l'attribut lu**. Si c'est une déclaration `0x2803`, affiche props/UUID/pointeur et **suit le pointeur** pour lire aussi la valeur. Si c'est un **CCCD `0x2902`** (ou un autre descripteur), le nomme et indique **à quelle caractéristique** il se rattache, en décodant la valeur du CCCD. Le type (UUID) et le rattachement viennent de la **table GATT** (Find Information) : une lecture ATT ne renvoie jamais que la valeur. |
+| `-n`, `--count N` | Read N times **on the same connection** (default: 1). |
+| `--raw` | **Raw ATT read by handle number** (forces bluepy, Linux). Bypasses GATT discovery: reads *any* handle, **even hidden ones** (those revealed by `audit sweep`). By default, displays **only the value** of the requested handle. ⚠️ The handle must come **before** `--raw` (or via `--hex`) - argparse limitation. |
+| `-v`, `--verbose` | With `--raw`: **decodes the attribute read**. If it is a `0x2803` declaration, displays props/UUID/pointer and **follows the pointer** to also read the value. If it is a **CCCD `0x2902`** (or another descriptor), names it and indicates **which characteristic** it attaches to, decoding the CCCD value. The type (UUID) and the attachment come from the **GATT table** (Find Information): an ATT read never returns anything but the value. |
 
-Par défaut, `--brut` lit juste la valeur — un handle caché, par exemple :
+By default, `--raw` reads just the value - a hidden handle, for example:
 
 ```
-$ python ble_tools.py read AC:EB:E6:DA:26:8A 0x3b --brut
+$ python ble_tools.py read AC:EB:E6:DA:26:8A 0x3b --raw
 0x003b : 0a 3c 00 0a ff   →   LE ...
 ```
 
-Avec `-v`, une **déclaration** est décodée et sa valeur suivie :
+With `-v`, a **declaration** is decoded and its value followed:
 
 ```
-$ python ble_tools.py read AC:EB:E6:DA:26:8A 0x3b --brut -v
+$ python ble_tools.py read AC:EB:E6:DA:26:8A 0x3b --raw -v
 0x003b : 0a 3c 00 0a ff   →   LE ...
-  └─ déclaration 0x2803 : caractéristique 0xff0a, props R/W, valeur à 0x003c.
-  → lecture de la valeur à 0x003c :
+  └─ declaration 0x2803: characteristic 0xff0a, props R/W, value at 0x003c.
+  → read of the value at 0x003c:
 0x003c : Brute force my value 00 to ff
 ```
 
-Et un **CCCD** est reconnu et rattaché à sa caractéristique (sinon, une
-lecture brute n'affiche que `00 00`, sans dire que c'est un CCCD) :
+And a **CCCD** is recognized and attached to its characteristic (otherwise, a
+raw read only shows `00 00`, without saying it is a CCCD):
 
 ```
-$ python ble_tools.py read AC:EB:E6:DA:26:8A 0x46 --brut -v
+$ python ble_tools.py read AC:EB:E6:DA:26:8A 0x46 --raw -v
 0x0046 : 00 00   →   LE 0 · BE 0
-  └─ CCCD (0x2902) de la caractéristique 0xff0e (@0x0044).
-     valeur = désactivé (off) (01 00 = notif, 02 00 = indic, 03 00 = les deux, 00 00 = off).
+  └─ CCCD (0x2902) of characteristic 0xff0e (@0x0044).
+     value = disabled (off) (01 00 = notify, 02 00 = indicate, 03 00 = both, 00 00 = off).
 ```
 
-Avec `-n`, l'outil affiche la première valeur, puis chaque **changement** de
-valeur avec le numéro de la lecture, un compteur de progression, et pour
-finir la dernière valeur :
+With `-n`, the tool displays the first value, then each **change** of
+value with the read number, a progress counter, and finally the last value:
 
 ```
-Lecture 1 : Score:9 /20
+Read 1: Score:9 /20
   ... 50/60
-60 lectures en 2.7s. Dernière valeur : Score:9 /20
+60 reads in 2.7s. Last value: Score:9 /20
 ```
 
-Compter environ 45 ms par lecture sous Windows, soit ~45 s pour 1000 lectures.
-Relancer l'outil 1000 fois coûterait 1000 connexions (20 à 50 minutes).
+Count roughly 45 ms per read on Windows, i.e. ~45 s for 1000 reads.
+Relaunching the tool 1000 times would cost 1000 connections (20 to 50 minutes).
 
 ---
 
-### write : écrire
+### write: write a value
 
 ```
-python ble_tools.py write AC:EB:E6:DA:26:8A --hex 2b -d "du texte"
+python ble_tools.py write AC:EB:E6:DA:26:8A --hex 2b -d "some text"
 python ble_tools.py write AC:EB:E6:DA:26:8A --hex 35 -d 07 --hex-data
 python ble_tools.py write AC:EB:E6:DA:26:8A --hex 3f -d test --listen -t 10
 ```
 
 | Option | Description |
 |---|---|
-| `-d`, `--data` | **Obligatoire.** Donnée à écrire, envoyée en UTF-8 par défaut. |
-| `--hex-data` | La donnée est en hexadécimal : `-d 07`, `-d c9`, `-d 0100`, `-d 48656c6c6f`. |
-| `--no-response` | Écriture *sans réponse* (Write Command). L'appareil doit annoncer la propriété `w`, sinon le système peut refuser. |
-| `--listen` | S'abonner aux notifications **avant** d'écrire, puis les afficher. |
-| `-t`, `--timeout` | Avec `--listen` : durée d'écoute en secondes (`0` = jusqu'à Ctrl+C, défaut). |
+| `-d`, `--data` | **Required.** Data to write, sent as UTF-8 by default. |
+| `--hex-data` | The data is hexadecimal: `-d 07`, `-d c9`, `-d 0100`, `-d 48656c6c6f`. |
+| `--no-response` | Write *without response* (Write Command). The device must advertise the `w` property, otherwise the system may refuse it. |
+| `--listen` | Subscribe to notifications **before** writing, then display them. |
+| `-t`, `--timeout` | With `--listen`: listening duration in seconds (`0` = until Ctrl+C, default). |
 
-Texte ou hex : `-d 07` envoie les deux caractères ASCII `0` et `7`
-(octets `30 37`), alors que `-d 07 --hex-data` envoie l'octet `0x07`.
+Text or hex: `-d 07` sends the two ASCII characters `0` and `7`
+(bytes `30 37`), whereas `-d 07 --hex-data` sends the byte `0x07`.
 
-Pourquoi `--listen` plutôt que `listen` ? Sur beaucoup d'appareils (dont le
-CTF), c'est l'écriture qui déclenche l'envoi des notifications. Avec
-`write --listen`, l'abonnement est en place avant l'écriture, donc rien n'est
-perdu. Lancer `listen` puis `write` dans deux commandes séparées ne marche pas :
-ce sont deux connexions différentes (en mode `shell`, la connexion est la même,
-mais l'écoute est bloquante : `write --listen` reste la bonne méthode).
+Why `--listen` rather than `listen`? On many devices (including the
+CTF), it is the write that triggers the sending of the notifications. With
+`write --listen`, the subscription is in place before the write, so nothing is
+lost. Running `listen` then `write` in two separate commands does not work:
+they are two different connections (in `shell` mode, the connection is the same,
+but listening is blocking: `write --listen` remains the right method).
 
-Écrire sur un handle de descripteur (par exemple un CCCD) est possible :
-l'outil le détecte et utilise une écriture de descripteur.
+Writing to a descriptor handle (for example a CCCD) is possible:
+the tool detects it and uses a descriptor write.
 
 ---
 
-### listen : écouter les notifications
+### listen: listen for notifications
 
 ```
 python ble_tools.py listen AC:EB:E6:DA:26:8A 0x3f
-python ble_tools.py listen AC:EB:E6:DA:26:8A 0x3f 0x47 0x44 -t 30   # plusieurs d'un coup
+python ble_tools.py listen AC:EB:E6:DA:26:8A 0x3f 0x47 0x44 -t 30   # several at once
 python ble_tools.py listen AC:EB:E6:DA:26:8A --uuid 0000ff0c-0000-1000-8000-00805f9b34fb
 ```
 
-S'abonne aux notifications ou indications d'**une ou plusieurs** caractéristiques
-(plusieurs handles et/ou `--uuid` répétable) sur **une seule connexion**, et les
-affiche au fil de l'eau — chaque ligne est préfixée du handle d'origine :
+Subscribes to the notifications or indications of **one or several**
+characteristics (several handles and/or repeatable `--uuid`) on **a single
+connection**, and displays them as they come - each line is prefixed with the
+originating handle:
 
 ```
-📡 Écoute de 3 caractéristique(s) : 0x003f, 0x0047, 0x0044... (Ctrl+C pour quitter)
-[0x003f] Notification : ...
-[0x0044] Notification : ...
+📡 Listening to 3 characteristic(s): 0x003f, 0x0047, 0x0044... (Ctrl+C to quit)
+[0x003f] Notification: ...
+[0x0044] Notification: ...
 ```
 
 | Option | Description |
 |---|---|
-| `-t`, `--timeout` | Durée d'écoute en secondes (`0` = jusqu'à Ctrl+C, défaut). |
+| `-t`, `--timeout` | Listening duration in seconds (`0` = until Ctrl+C, default). |
 
-Si la caractéristique n'annonce ni `N` ni `I`, l'outil prévient : le système
-refuse de s'y abonner. Même chose si elle annonce `N` / `I` mais n'a pas de
-CCCD (descripteur `0x2902`) : il n'y a nulle part où écrire l'abonnement. Dans
-ces deux cas, avec `--backend bluepy` sous Linux, l'outil écoute quand même
-les notifications non sollicitées. Donner le handle du CCCD fonctionne aussi, l'outil
-remonte à sa caractéristique.
+If the characteristic advertises neither `N` nor `I`, the tool warns: the system
+refuses to subscribe to it. Same thing if it advertises `N` / `I` but has no
+CCCD (descriptor `0x2902`): there is nowhere to write the subscription. In
+both cases, with `--backend bluepy` on Linux, the tool still listens to
+unsolicited notifications. Giving the CCCD handle also works, the tool
+goes back up to its characteristic.
 
 ---
 
-### brute : essayer une plage de valeurs
+### brute: try a range of values
 
 ```
 python ble_tools.py brute AC:EB:E6:DA:26:8A 0x2a
 python ble_tools.py brute AC:EB:E6:DA:26:8A 0x2a -q
 python ble_tools.py brute AC:EB:E6:DA:26:8A 0x2a -b 2 -r 0-65535 -q
-python ble_tools.py brute AC:EB:E6:DA:26:8A 0x2a -w mots.txt --check 0x29
+python ble_tools.py brute AC:EB:E6:DA:26:8A 0x2a -w words.txt --check 0x29
 python ble_tools.py brute AC:EB:E6:DA:26:8A 0x2a --match "^OK" --stop
 ```
 
-Ouvre **une seule connexion**, puis **essaie toutes les valeurs** : pour
-chacune, écrit sur la cible, relit (la cible, ou `--check`) et affiche la
-réponse. Une écriture refusée est notée `[ERREUR] ...` et la boucle continue.
+Opens **a single connection**, then **tries every value**: for
+each one, it writes to the target, reads back (the target, or `--check`) and
+displays the response. A refused write is noted `[ERROR] ...` and the loop
+continues.
 
 ```
-Valeur initiale de 0x0029 : Score:8 /20
-Légende : ★ = réponse différente de la précédente
+Initial value of 0x0029: Score:8 /20
+Legend: ★ = response different from the previous one
    0x00 -> ...
  ★ 0x01 -> ...
    ...
 
-256 essais en 25.3s, 2 réponse(s) différente(s) :
-╭──────┬──────────────────────────────────────┬─────────╮
-│ Nb   │ Valeurs envoyées                     │ Réponse │
-├──────┼──────────────────────────────────────┼─────────┤
-│ 1    │ 0x..                                 │ ...     │
-│ 255  │ 0x00, 0x01, 0x02, 0x03, …  (+249)    │ ...     │
-╰──────┴──────────────────────────────────────┴─────────╯
+256 tries in 25.3s, 2 different response(s):
+╭──────┬──────────────────────────────────────┬──────────╮
+│ Cnt  │ Values sent                          │ Response │
+├──────┼──────────────────────────────────────┼──────────┤
+│ 1    │ 0x..                                 │ ...      │
+│ 255  │ 0x00, 0x01, 0x02, 0x03, …  (+249)    │ ...      │
+╰──────┴──────────────────────────────────────┴──────────╯
 ```
 
-- `★` marque un essai dont la réponse diffère de la précédente : c'est là
-  qu'il se passe quelque chose.
-- Le résumé final regroupe les essais **par réponse**, les plus rares en
-  premier : une réponse obtenue par une seule valeur saute aux yeux.
+- `★` marks a try whose response differs from the previous one: that is where
+  something is happening.
+- The final summary groups the tries **by response**, the rarest ones
+  first: a response obtained by a single value stands out.
 
 | Option | Description |
 |---|---|
-| `-r`, `--range A-B` | Plage d'entiers, bornes incluses, décimal ou hex (défaut : `0-255`). |
-| `-b`, `--bytes N` | Taille de chaque valeur en octets, big-endian (défaut : 1). |
-| `-w`, `--wordlist FICHIER` | Une valeur par ligne, envoyée en texte (remplace `--range`). |
-| `--hex-data` | Les lignes de la wordlist sont en hex. |
-| `--check HANDLE` | Handle à relire après chaque écriture (défaut : la cible elle-même). |
-| `--match REGEX` | Marque d'un `✅` les réponses (texte, ou hex si non imprimable) qui matchent. |
-| `--stop` | S'arrêter au premier changement (ou au premier match avec `--match`). |
-| `-q`, `--quiet` | N'afficher que les essais marqués `★`/`✅` ; le résumé reste complet. |
-| `--no-response` | Write without response : plus rapide, sans accusé de réception. |
-| `--delay SECONDES` | Pause entre écriture et relecture, pour un appareil lent (défaut : 0). |
-| `--lengths` | **Mode bornes** : varie la *longueur* du payload au lieu de la valeur. |
-| `--max-len N` | Longueur maximale testée en mode `--lengths` (défaut : 513). |
+| `-r`, `--range A-B` | Integer range, bounds included, decimal or hex (default: `0-255`). |
+| `-b`, `--bytes N` | Size of each value in bytes, big-endian (default: 1). |
+| `-w`, `--wordlist FILE` | One value per line, sent as text (replaces `--range`). |
+| `--hex-data` | The wordlist lines are in hex. |
+| `--check HANDLE` | Handle to read back after each write (default: the target itself). |
+| `--match REGEX` | Marks with a `✅` the responses (text, or hex if non-printable) that match. |
+| `--stop` | Stop at the first change (or the first match with `--match`). |
+| `-q`, `--quiet` | Only display the tries marked `★`/`✅`; the summary stays complete. |
+| `--no-response` | Write without response: faster, without acknowledgement. |
+| `--delay SECONDS` | Pause between write and read-back, for a slow device (default: 0). |
+| `--lengths` | **Boundary mode**: varies the *length* of the payload instead of the value. |
+| `--max-len N` | Maximum length tested in `--lengths` mode (default: 513). |
 
-Compter environ 0,1 s par essai sous Windows (écriture avec réponse + lecture),
-soit ~25 s pour 256 valeurs. `brute` est aussi disponible dans le
-[shell](#shell--session-interactive).
+Count roughly 0.1 s per try on Windows (write with response + read),
+i.e. ~25 s for 256 values. `brute` is also available in the
+[shell](#shell-interactive-session).
 
-#### `--lengths` : tests de bornes de longueur
+#### `--lengths`: length boundary tests
 
-Au lieu de balayer des *valeurs*, `--lengths` sonde la **robustesse** d'une
-écriture en variant la **longueur** du payload : `0` (écriture vide), `1`, la
-longueur actuelle, `MTU-3` (max en un seul paquet ATT), juste au-dessus (bascule
-en *long-write*), `= MTU`, `512` (taille max d'un attribut BLE) et `513`
-(au-delà). Chaque longueur est annotée, et l'outil **détecte un crash /
-déconnexion** de l'appareil — révélateur d'un dépassement de buffer.
+Instead of sweeping *values*, `--lengths` probes the **robustness** of a
+write by varying the **length** of the payload: `0` (empty write), `1`, the
+current length, `MTU-3` (max in a single ATT packet), just above (switches
+to *long-write*), `= MTU`, `512` (max size of a BLE attribute) and `513`
+(beyond). Each length is annotated, and the tool **detects a crash /
+disconnection** of the device - a telltale sign of a buffer overflow.
 
 ```
 python ble_tools.py brute AC:EB:E6:DA:26:8A 0x2b --lengths
-python ble_tools.py brute AC:EB:E6:DA:26:8A 0x2b --lengths --max-len 60   (sans l'overflow)
+python ble_tools.py brute AC:EB:E6:DA:26:8A 0x2b --lengths --max-len 60   (without the overflow)
 ```
 
 ```
-╭──────────────┬──────────────────────────┬───────────╮
-│ Longueur (o) │ Borne                    │ Résultat  │
-├──────────────┼──────────────────────────┼───────────┤
-│ 0            │ écriture vide            │ ✓ accepté │
-│ 20           │ max 1 paquet ATT (MTU-3) │ ✓ accepté │
-│ 512          │ max attribut BLE         │ ✓ accepté │
-│ 513          │ > max attribut (512)     │ 💥 DÉCONNEXION (crash probable) │
-╰──────────────┴──────────────────────────┴───────────╯
+╭──────────────┬──────────────────────────┬────────────╮
+│ Length (b)   │ Boundary                 │ Result     │
+├──────────────┼──────────────────────────┼────────────┤
+│ 0            │ empty write              │ ✓ accepted │
+│ 20           │ max 1 ATT packet (MTU-3) │ ✓ accepted │
+│ 512          │ max BLE attribute        │ ✓ accepted │
+│ 513          │ > max attribute (512)    │ 💥 DISCONNECTION (probable crash) │
+╰──────────────┴──────────────────────────┴────────────╯
 ```
 
-⚠️ `--lengths` **écrit réellement** : un handle est obligatoire (pas d'écriture
-de masse) et il faut viser un handle **sûr** (ex. `0x2b` submit), jamais un
-flag. Les longueurs extrêmes (`512`/`513`) peuvent **faire planter** l'appareil
-— `--max-len` plafonne les tests ; baisse-le pour éviter l'overflow, un
-redémarrage de la carte restaure l'état.
+⚠️ `--lengths` **actually writes**: a handle is required (no bulk writing)
+and you must target a **safe** handle (e.g. `0x2b` submit), never a
+flag. Extreme lengths (`512`/`513`) can **crash** the device
+- `--max-len` caps the tests; lower it to avoid the overflow, a
+board restart restores the state.
 
-Attention : certaines caractéristiques acceptent l'écriture même si elles
-n'annoncent que `R`. Un `brute` dessus écrase la valeur affichée (en RAM :
-un redémarrage de la carte la restaure).
+Note: some characteristics accept writes even if they only advertise `R`.
+A `brute` on them overwrites the displayed value (in RAM:
+a board restart restores it).
 
 ---
 
-### audit : escalade par niveaux
+### audit: escalation by level
 
-`audit <niveaux> <mac>` : on choisit **le ou les niveaux** d'intrusivité, du
-moins au plus visible pour la cible. Chaque niveau est **indépendant** —
-`audit gatt` ne fait que le GATT, `audit passif` ne fait que l'écoute — et on
-les **compose** avec une virgule (ordre canonique respecté) ou `tout`.
+`audit <levels> <mac>`: you choose **the level or levels** of intrusiveness,
+from least to most visible to the target. Each level is **independent** -
+`audit gatt` only does the GATT, `audit passive` only does the listening - and you
+**compose** them with a comma (canonical order respected) or `all`.
 
 ```
-python ble_tools.py audit passif AC:EB:E6:DA:26:8A      (écoute advertising — aucun paquet émis)
-python ble_tools.py audit actif AC:EB:E6:DA:26:8A       (scan actif SCAN_REQ — pas de connexion)
-python ble_tools.py audit gatt AC:EB:E6:DA:26:8A        (connexion + lecture des caractéristiques)
-python ble_tools.py audit gatt AC:EB:E6:DA:26:8A --descripteurs   (+ descripteurs : CCCD, user desc, presentation format…)
-python ble_tools.py audit gatt AC:EB:E6:DA:26:8A 0x29 0x2b   (seulement ces handles)
-python ble_tools.py audit appairage AC:EB:E6:DA:26:8A   (audit → appairage SMP → ré-audit)
-sudo python ble_tools.py audit appairage AC:EB:E6:DA:26:8A --smp   (+ capture SMP via btmon : méthode, SC/Legacy, taille de clé ; btmon exige root)
-python ble_tools.py audit ecriture AC:EB:E6:DA:26:8A 0x2b --probe-data test   (probe d'écriture, handles obligatoires)
-python ble_tools.py audit passif,gatt AC:EB:E6:DA:26:8A (plusieurs niveaux d'un coup)
-python ble_tools.py audit tout AC:EB:E6:DA:26:8A        (passif + actif + gatt + appairage ; écriture reste explicite)
-python ble_tools.py audit gatt AC:EB:E6:DA:26:8A --json > rapport.json
+python ble_tools.py audit passive AC:EB:E6:DA:26:8A      (listen to advertising - no packet transmitted)
+python ble_tools.py audit active AC:EB:E6:DA:26:8A       (active SCAN_REQ scan - no connection)
+python ble_tools.py audit gatt AC:EB:E6:DA:26:8A        (connection + reading of the characteristics)
+python ble_tools.py audit gatt AC:EB:E6:DA:26:8A --descriptors   (+ descriptors: CCCD, user desc, presentation format...)
+python ble_tools.py audit gatt AC:EB:E6:DA:26:8A 0x29 0x2b   (only these handles)
+python ble_tools.py audit pairing AC:EB:E6:DA:26:8A   (audit → SMP pairing → re-audit)
+sudo python ble_tools.py audit pairing AC:EB:E6:DA:26:8A --smp   (+ SMP capture via btmon: method, SC/Legacy, key size; btmon requires root)
+python ble_tools.py audit write AC:EB:E6:DA:26:8A 0x2b --probe-data test   (write probe, handles required)
+python ble_tools.py audit passive,gatt AC:EB:E6:DA:26:8A (several levels at once)
+python ble_tools.py audit all AC:EB:E6:DA:26:8A        (passive + active + gatt + pairing; write stays explicit)
+python ble_tools.py audit gatt AC:EB:E6:DA:26:8A --json > report.json
 ```
 
-| Niveau | Intrusivité | Ce qu'il fait |
+| Level | Intrusiveness | What it does |
 |---|---|---|
-| `passif` | 🟢 aucun paquet émis | écoute l'advertising seul (comme `recon`) |
-| `actif` | 🟡 `SCAN_REQ` émis | scan actif, provoque `SCAN_RSP`, **pas de connexion** |
-| `gatt` | ⚡ connexion visible | se connecte (`CONNECT_IND`) et lit les caractéristiques |
-| `sweep` | 🔍 balayage ATT brut | lit chaque handle par force → révèle les attributs **cachés** (bluepy auto ; cf. [section dédiée](#audit-sweep--énumération-par-balayage-de-handles)) |
-| `appairage` | 🔐 SMP | audite, **appaire**, ré-audite, montre ce que le lien chiffré débloque |
-| `ecriture` | ✍️ modifie l'appareil | probe d'écriture encadré (réécrit la valeur lue) |
+| `passive` | 🟢 no packet transmitted | listens to the advertising alone (like `recon`) |
+| `active` | 🟡 `SCAN_REQ` transmitted | active scan, triggers `SCAN_RSP`, **no connection** |
+| `gatt` | ⚡ visible connection | connects (`CONNECT_IND`) and reads the characteristics |
+| `sweep` | 🔍 raw ATT sweep | reads each handle by force → reveals **hidden** attributes (bluepy auto; cf. [dedicated section](#audit-sweep-enumeration-by-handle-sweeping)) |
+| `pairing` | 🔐 SMP | audits, **pairs**, re-audits, shows what the encrypted link unlocks |
+| `write` | ✍️ modifies the device | bracketed write probe (rewrites the value read) |
 
-`tout` = `passif,actif,gatt,appairage` (l'**écriture** reste toujours à demander
-explicitement). Les niveaux sans connexion (`passif`/`actif`) et ceux qui en
-exigent une (`gatt`/`appairage`/`ecriture`) peuvent se mélanger : une seule
-connexion est ouverte, et seulement si un niveau connecté est demandé — `audit
-passif,actif <mac>` n'émet donc rien du tout.
+`all` = `passive,active,gatt,pairing` (the **write** always stays explicitly
+requested). The levels without a connection (`passive`/`active`) and those that
+require one (`gatt`/`pairing`/`write`) can be mixed: a single
+connection is opened, and only if a connected level is requested - `audit
+passive,active <mac>` therefore transmits nothing at all.
 
-Là où `info` affiche les propriétés que l'appareil **annonce** (R, W, N…),
-le niveau `gatt` **vérifie** ce qu'on peut réellement faire sans appairage. Pour
-chaque caractéristique (ou seulement les handles passés en argument), il tente
-une lecture, classe la réponse, et en déduit un verdict :
+Where `info` displays the properties the device **advertises** (R, W, N...),
+the `gatt` level **verifies** what you can actually do without pairing. For
+each characteristic (or only the handles passed as arguments), it attempts
+a read, classifies the response, and derives a verdict from it:
 
-- **⚠️ lisible / inscriptible en clair** — l'accès marche sans aucune sécurité.
-  C'est la découverte typique d'un pentest. Un accès qui réussit alors qu'il
-  n'était pas annoncé est signalé « (non annoncé !) ».
-- **🔒 protégé** — l'appareil répond par un code ATT de sécurité
+- **⚠️ readable / writable in clear** - access works without any security.
+  This is the typical discovery of a pentest. An access that succeeds although
+  it was not advertised is flagged "(not advertised!)".
+- **🔒 protected** - the device responds with a security ATT code
   (`Insufficient Authentication` 0x05, `Insufficient Encryption` 0x0f,
-  `Insufficient Authorization` 0x08, `Insufficient Encryption Key Size` 0x0c) :
-  il faut un lien chiffré / appairé.
-- sinon, le code ATT exact est rapporté (`Read/Write Not Permitted`,
-  `Request Not Supported`…), qui relève de la permission, pas de la sécurité.
+  `Insufficient Authorization` 0x08, `Insufficient Encryption Key Size` 0x0c):
+  an encrypted / paired link is required.
+- otherwise, the exact ATT code is reported (`Read/Write Not Permitted`,
+  `Request Not Supported`...), which is a matter of permission, not security.
 
-Les niveaux `passif` / `actif` / `gatt` / `appairage` sont **sans écriture**
-(sans danger). Seul le niveau `ecriture` modifie l'appareil : il **réécrit la
-valeur lue** (le moins destructif) et, pour les caractéristiques write-only,
-n'écrit que si on fournit `--probe-data`.
+The `passive` / `active` / `gatt` / `pairing` levels are **write-free**
+(harmless). Only the `write` level modifies the device: it **rewrites the
+value read** (the least destructive option) and, for write-only
+characteristics, only writes if you provide `--probe-data`.
 
-> ⚠️ **Écrire sur une cible inconnue est risqué** : une écriture peut déclencher
-> une action, un redémarrage, un retour usine ou un passage en DFU, même en
-> réécrivant la valeur lue (certaines caractéristiques sont des *commandes* où
-> seul le fait d'écrire compte). Pour cette raison, `audit ecriture` **exige des
-> handles explicites** et refuse d'écrire sur tout l'appareil. Pour forcer une
-> écriture en masse malgré tout, il faut `--ecrire-tout`.
+> ⚠️ **Writing to an unknown target is risky**: a write may trigger
+> an action, a restart, a factory reset or a switch into DFU, even when
+> rewriting the value read (some characteristics are *commands* where
+> only the act of writing matters). For this reason, `audit write` **requires
+> explicit handles** and refuses to write to the whole device. To force a bulk
+> write anyway, you need `--write-all`.
 
-| Option | Effet |
+| Option | Effect |
 |---|---|
-| `[handles...]` | N'auditer que ces handles (défaut : toutes les caractéristiques) |
-| `--uuid U` | Auditer la caractéristique d'UUID `U` (répétable) |
-| `--probe-data D` | Donnée à écrire (niveau `ecriture`) pour les caractéristiques write-only |
-| `--ecrire-tout` | Forcer le niveau `ecriture` sur **toutes** les caractéristiques (dangereux) |
-| `-t, --timeout` | Durée du scan pour les niveaux `passif`/`actif` (défaut : 8 s) |
-| `--values` | Afficher les valeurs lues (par défaut, seulement l'accès et la taille) |
-| `--descripteurs` | Niveau `gatt` : auditer aussi les **descripteurs** de chaque caractéristique |
-| `--smp` | Niveau `appairage` : capturer le **SMP** via `btmon` (Linux + `sudo`) |
-| `--json` | Sortie JSON par niveau (bannières et `[INFO]` partent sur stderr) |
+| `[handles...]` | Audit only these handles (default: all characteristics) |
+| `--uuid U` | Audit the characteristic with UUID `U` (repeatable) |
+| `--probe-data D` | Data to write (`write` level) for write-only characteristics |
+| `--write-all` | Force the `write` level on **all** characteristics (dangerous) |
+| `-t, --timeout` | Scan duration for the `passive`/`active` levels (default: 8 s) |
+| `--values` | Display the values read (by default, only access and size) |
+| `--descriptors` | `gatt` level: also audit each characteristic's **descriptors** |
+| `--smp` | `pairing` level: capture the **SMP** via `btmon` (Linux + `sudo`) |
+| `--json` | JSON output per level (banners and `[INFO]` go to stderr) |
 
-Avec `--descripteurs`, le niveau `gatt` énumère et lit (lecture seule) les
-descripteurs de chaque caractéristique et les décode : **CCCD** (`0x2902` —
-notifications/indications on/off), **User Description** (`0x2901` — texte, montré
-seulement avec `--values`), **Presentation Format** (`0x2904` — type, exposant,
-unité) et **Extended Properties** (`0x2900`). En JSON, ils apparaissent sous la
-clé `gatt_descripteurs` (la clé `gatt` des caractéristiques reste inchangée).
+With `--descriptors`, the `gatt` level enumerates and reads (read-only) the
+descriptors of each characteristic and decodes them: **CCCD** (`0x2902` -
+notifications/indications on/off), **User Description** (`0x2901` - text, shown
+only with `--values`), **Presentation Format** (`0x2904` - type, exponent,
+unit) and **Extended Properties** (`0x2900`). In JSON, they appear under the
+`gatt_descriptors` key (the characteristics' `gatt` key stays unchanged).
 
-**Le mode d'appairage SMP (`--smp`).** Le *mode* d'appairage (Just Works /
-Passkey / Numeric Comparison, Legacy / LE Secure Connections, taille de clé) se
-négocie dans **SMP**, sous le GATT : ni bleak ni bluepy n'y donnent accès
-directement. Mais comme `audit appairage` fait **son propre** appairage, on peut
-l'observer **localement** — sans sniffer radio — avec `--smp`, qui lance
-`btmon` (le moniteur BlueZ) en arrière-plan pendant l'appairage et décode les
-PDU SMP :
+**The SMP pairing mode (`--smp`).** The pairing *mode* (Just Works /
+Passkey / Numeric Comparison, Legacy / LE Secure Connections, key size) is
+negotiated in **SMP**, below GATT: neither bleak nor bluepy gives access to it
+directly. But since `audit pairing` does **its own** pairing, you can
+observe it **locally** - without a radio sniffer - with `--smp`, which launches
+`btmon` (the BlueZ monitor) in the background during pairing and decodes the
+SMP PDUs:
 
 ```
 ── SMP (btmon) ──
-  Méthode d'appairage   : Numeric Comparison
-  LE Secure Connections : oui (confirmé : Public Key/DHKey vus)
-  Taille de clé négociée: 16 octets
-  Bonding               : oui
-  IO capabilities       : initiateur=DisplayYesNo, répondeur=DisplayYesNo
+  Pairing method        : Numeric Comparison
+  LE Secure Connections : yes (confirmed: Public Key/DHKey seen)
+  Negotiated key size   : 16 bytes
+  Bonding               : yes
+  IO capabilities       : initiator=DisplayYesNo, responder=DisplayYesNo
 ```
 
-`btmon` ouvre la socket *monitor* du noyau et exige **root** : **lance toute la
-commande avec `sudo`** (`sudo python3 ble_tools.py audit appairage <mac> --smp`),
-sous **Linux**. Si `bleak` est installé en `--user` (`~/.local`), pas de
-panique : l'outil rajoute automatiquement ton site-packages au path quand il
-tourne sous sudo (via `SUDO_USER`), donc `bleak` reste trouvé. Si btmon manque
-ou que la commande n'est pas lancée en root, l'appairage se poursuit normalement
-et l'outil le signale (pas de capture SMP). En JSON, le résultat apparaît sous
-`appairage.smp`. Un **sniffer radio** (nRF52840 / Sniffle) ne reste nécessaire
-que pour observer l'appairage *d'autres* appareils, pas le vôtre. Le type
-d'adresse (public / aléatoire), lui, est déjà donné par
-[`recon`](#recon--scanner).
+`btmon` opens the kernel *monitor* socket and requires **root**: **run the whole
+command with `sudo`** (`sudo python3 ble_tools.py audit pairing <mac> --smp`),
+on **Linux**. If `bleak` is installed with `--user` (`~/.local`), no
+worries: the tool automatically adds your site-packages to the path when it
+runs under sudo (via `SUDO_USER`), so `bleak` is still found. If btmon is missing
+or the command is not run as root, pairing continues normally
+and the tool reports it (no SMP capture). In JSON, the result appears under
+`pairing.smp`. A **radio sniffer** (nRF52840 / Sniffle) is only still needed
+to observe the pairing of *other* devices, not your own. The address type
+(public / random) is already given by
+[`recon`](#recon-scan).
 
 ---
 
-### pair / unpair : appairage
+### pair / unpair: pairing
 
 ```
-python ble_tools.py audit gatt AC:EB:E6:DA:26:8A    (avant : ce qui est accessible en clair)
-python ble_tools.py pair   AC:EB:E6:DA:26:8A        (appairer → lien chiffré)
-python ble_tools.py audit gatt AC:EB:E6:DA:26:8A    (après : ce qui s'ouvre une fois appairé)
-python ble_tools.py unpair AC:EB:E6:DA:26:8A        (revenir à l'état non appairé)
+python ble_tools.py audit gatt AC:EB:E6:DA:26:8A    (before: what is accessible in clear)
+python ble_tools.py pair   AC:EB:E6:DA:26:8A        (pair → encrypted link)
+python ble_tools.py audit gatt AC:EB:E6:DA:26:8A    (after: what opens up once paired)
+python ble_tools.py unpair AC:EB:E6:DA:26:8A        (return to the unpaired state)
 ```
 
-`pair` lance l'appairage **SMP** : l'appareil et le système négocient la méthode
-(Just Works / Passkey / LE Secure Connections) et, en cas de succès, le lien
-devient chiffré. C'est le complément d'[`audit`](#audit--escalade-par-niveaux) :
-on audite une première fois (quelles caractéristiques répondent `🔒 protégé`),
-on appaire, puis on ré-audite pour voir lesquelles s'ouvrent une fois le lien
-chiffré. `unpair` supprime l'appairage/bonding et revient à l'état de départ.
+`pair` launches **SMP** pairing: the device and the system negotiate the method
+(Just Works / Passkey / LE Secure Connections) and, on success, the link
+becomes encrypted. It is the complement of [`audit`](#audit-escalation-by-level):
+you audit a first time (which characteristics respond `🔒 protected`),
+you pair, then you re-audit to see which ones open up once the link is
+encrypted. `unpair` removes the pairing/bonding and returns to the starting state.
 
-> 💡 **Raccourci.** [`audit appairage`](#audit--escalade-par-niveaux) fait ces
-> trois étapes en une seule commande : audit avant, appairage, ré-audit après,
-> puis la liste des caractéristiques débloquées par le lien chiffré. L'appareil
-> **reste appairé** à la fin — faites `unpair` pour revenir à l'état initial.
+> 💡 **Shortcut.** [`audit pairing`](#audit-escalation-by-level) does these
+> three steps in a single command: audit before, pairing, re-audit after,
+> then the list of characteristics unlocked by the encrypted link. The device
+> **stays paired** at the end - run `unpair` to return to the initial state.
 
-- **Backend.** L'appairage passe par **bleak** (défaut, Windows et Linux). Avec
-  `--backend bluepy`, l'outil ne le gère pas et renvoie vers `bluetoothctl`.
-- **Ce que l'outil ne fait pas.** La saisie d'un code (Passkey), la confirmation
-  d'une invite système ou le choix de la méthode restent gérés par l'OS et
-  l'appareil : l'outil lance l'appairage et rapporte seulement le résultat
-  (`[OK]`, `[INFO]` non confirmé, ou `[ÉCHEC]`). Le *mode* exact négocié reste,
-  comme pour l'audit, hors de portée de bleak (voir `btmon` / un sniffer).
+- **Backend.** Pairing goes through **bleak** (default, Windows and Linux). With
+  `--backend bluepy`, the tool does not handle it and refers you to `bluetoothctl`.
+- **What the tool does not do.** Entering a code (Passkey), confirming
+  a system prompt or choosing the method remain handled by the OS and
+  the device: the tool launches the pairing and only reports the result
+  (`[OK]`, unconfirmed `[INFO]`, or `[FAIL]`). The exact *mode* negotiated stays,
+  as for the audit, out of bleak's reach (see `btmon` / a sniffer).
 
 ---
 
-### shell : session interactive
+### shell: interactive session
 
 ```
 python ble_tools.py shell AC:EB:E6:DA:26:8A
 ```
 
-Se connecte **une seule fois** puis affiche une invite où l'on tape les
-commandes `info`, `read`, `write`, `listen`, `brute`, `audit`, `pair` et `unpair`, avec la même syntaxe qu'en
-ligne de commande mais **sans l'adresse MAC**. Chaque commande s'exécute dans
-la connexion déjà ouverte : quelques dizaines de millisecondes au lieu de
-1 à 3 secondes.
+Connects **a single time** then displays a prompt where you type the
+commands `info`, `read`, `write`, `listen`, `brute`, `audit`, `pair` and `unpair`, with the same syntax as on the
+command line but **without the MAC address**. Each command runs in
+the already-open connection: a few tens of milliseconds instead of
+1 to 3 seconds.
 
 ```
-Connecté à AC:EB:E6:DA:26:8A (MTU 500). Tapez 'help' pour l'aide, 'quit' pour sortir.
+Connected to AC:EB:E6:DA:26:8A (MTU 500). Type 'help' for help, 'quit' to exit.
 [AC:EB:E6:DA:26:8A]> read 0x29
 Score:8 /20
-[AC:EB:E6:DA:26:8A]> write 0x2b -d "mon flag"
-Écriture réussie.
+[AC:EB:E6:DA:26:8A]> write 0x2b -d "my flag"
+Write successful.
 [AC:EB:E6:DA:26:8A]> read 0x99
-[ERREUR] Aucune caractéristique ni descripteur au handle 0x0099
+[ERROR] No characteristic or descriptor at handle 0x0099
 [AC:EB:E6:DA:26:8A]> listen 0x3f -t 5
-📡 Écoute des notifications de 0x003f... (5s)
+📡 Listening to notifications of 0x003f... (5s)
 [AC:EB:E6:DA:26:8A]> info -c
 ...
 [AC:EB:E6:DA:26:8A]> quit
 ```
 
-Commandes propres au shell :
+Commands specific to the shell:
 
-| Commande | Description |
+| Command | Description |
 |---|---|
-| `help`, `?` | Résumé des commandes (`<commande> -h` pour le détail d'une commande). |
-| `mtu` | MTU négociée pour la connexion. |
-| `quit`, `exit`, `q` | Se déconnecter et quitter (Ctrl+Z puis Entrée sous Windows, Ctrl+D ailleurs, marche aussi). |
+| `help`, `?` | Summary of the commands (`<command> -h` for the detail of a command). |
+| `mtu` | MTU negotiated for the connection. |
+| `quit`, `exit`, `q` | Disconnect and quit (Ctrl+Z then Enter on Windows, Ctrl+D elsewhere, also works). |
 
-À savoir :
+Good to know:
 
-- Les options globales (`--no-cache`, `--connect-timeout`, `--mtu`, `--iface`,
-  `--spoof-mac`) se placent avant `shell`, comme pour les autres commandes :
+- The global options (`--no-cache`, `--connect-timeout`, `--mtu`, `--iface`,
+  `--spoof-mac`) go before `shell`, as for the other commands:
   `python ble_tools.py --no-cache shell AC:EB:E6:DA:26:8A`.
-- `listen` et `write --listen` écoutent **10 s par défaut** dans le shell
-  (au lieu de « jusqu'à Ctrl+C »), car Ctrl+C ferme toute la session.
-  `-t 0` reste possible pour écouter sans limite.
-- Une erreur (handle inconnu, argument manquant, écriture refusée) affiche
-  `[ERREUR] ...` et la session continue.
-- Les guillemets fonctionnent pour les valeurs avec espaces : `write 0x2b -d "a b"`.
-- Si la connexion tombe, le shell le signale et s'arrête : relancer la commande.
+- `listen` and `write --listen` listen for **10 s by default** in the shell
+  (instead of "until Ctrl+C"), because Ctrl+C closes the whole session.
+  `-t 0` is still possible to listen without a limit.
+- An error (unknown handle, missing argument, refused write) displays
+  `[ERROR] ...` and the session continues.
+- Quotes work for values with spaces: `write 0x2b -d "a b"`.
+- If the connection drops, the shell reports it and stops: relaunch the command.
 
-### report : rapport consolidé
+### report: consolidated report
 
-`report` enchaîne en une commande : **pré-scan advertising** → **structure
-GATT** (services, caractéristiques, descripteurs) → **audit d'accès** (lecture
-réelle vs annoncée, codes ATT). Il produit un document **Markdown** (défaut),
-**JSON** ou **HTML**, idéal comme empreinte d'un appareil ou base de comparaison.
+`report` chains in a single command: **advertising pre-scan** → **GATT
+structure** (services, characteristics, descriptors) → **access audit** (actual
+read vs advertised, ATT codes). It produces a **Markdown** (default),
+**JSON** or **HTML** document, ideal as a device fingerprint or comparison baseline.
 
-**Lecture seule par défaut** : il n'écrit jamais sur l'appareil, n'appaire pas,
-et **n'inclut aucune valeur lue par défaut** (seulement la longueur et le verdict
-d'accès) — donc pas de spoiler sur un CTF. (Exception : `--pair`, ci-dessous,
-appaire réellement.)
+**Read-only by default**: it never writes to the device, does not pair,
+and **includes no value read by default** (only the length and the access
+verdict) - so no spoiler on a CTF. (Exception: `--pair`, below,
+actually pairs.)
 
 ```
-python ble_tools.py report AC:EB:E6:DA:26:8A                 # Markdown sur la sortie standard
-python ble_tools.py report AC:EB:E6:DA:26:8A -o device.md    # écrit dans un fichier
-python ble_tools.py report AC:EB:E6:DA:26:8A --json -o d.json # format JSON
-python ble_tools.py report AC:EB:E6:DA:26:8A --format html -o d.html  # page HTML autonome
-python ble_tools.py report AC:EB:E6:DA:26:8A --no-scan        # sans pré-scan (plus rapide)
+python ble_tools.py report AC:EB:E6:DA:26:8A                 # Markdown on standard output
+python ble_tools.py report AC:EB:E6:DA:26:8A -o device.md    # write to a file
+python ble_tools.py report AC:EB:E6:DA:26:8A --json -o d.json # JSON format
+python ble_tools.py report AC:EB:E6:DA:26:8A --format html -o d.html  # standalone HTML page
+python ble_tools.py report AC:EB:E6:DA:26:8A --no-scan        # without pre-scan (faster)
 python ble_tools.py report AC:EB:E6:DA:26:8A --json -o base.json  # 1. baseline
-python ble_tools.py report AC:EB:E6:DA:26:8A --diff base.json     # 2. quoi a changé ?
+python ble_tools.py report AC:EB:E6:DA:26:8A --diff base.json     # 2. what changed?
 ```
 
-| Option | Rôle |
+| Option | Role |
 |---|---|
-| `--format md\|json\|html` | Format de sortie (`--json` = raccourci pour `--format json`) |
-| `-o, --output <fichier>` | Écrire dans un fichier au lieu de la sortie standard |
-| `-t, --timeout <s>` | Durée du pré-scan advertising (défaut : 8 s) |
-| `--no-scan` | Sauter le pré-scan (pas de section advertising) |
-| `--values` | Inclure les valeurs lues — ⚠️ **peut révéler des flags CTF** |
-| `--pair` | Appairer (SMP) puis ré-auditer ; ajoute la section Appairage — ⚠️ **crée un bonding** |
-| `--smp` | Avec `--pair` : capturer le SMP via `btmon` (sudo + Linux) |
-| `--diff <baseline.json>` | Comparer à un rapport JSON antérieur au lieu d'afficher le rapport |
+| `--format md\|json\|html` | Output format (`--json` = shortcut for `--format json`) |
+| `-o, --output <file>` | Write to a file instead of standard output |
+| `-t, --timeout <s>` | Duration of the advertising pre-scan (default: 8 s) |
+| `--no-scan` | Skip the pre-scan (no advertising section) |
+| `--values` | Include the values read - ⚠️ **may reveal CTF flags** |
+| `--pair` | Pair (SMP) then re-audit; adds the Pairing section - ⚠️ **creates a bonding** |
+| `--smp` | With `--pair`: capture the SMP via `btmon` (sudo + Linux) |
+| `--diff <baseline.json>` | Compare against an earlier JSON report instead of displaying the report |
 
-**`--pair` (appairage dans le rapport).** Ajoute au rapport une section
-**Appairage (SMP)** : il appaire l'appareil, ré-audite, et liste les
-caractéristiques **débloquées par le lien chiffré** (comme `audit appairage`).
-Avec `--smp`, il capture aussi le mode SMP via `btmon` (méthode / SC-vs-Legacy /
-taille de clé ; lancer avec `sudo`, cf. [`audit`](#audit--escalade-par-niveaux)).
-⚠️ `--pair` **n'est plus lecture seule** : il crée un **bonding** — `unpair`
-pour restaurer l'état initial.
+**`--pair` (pairing in the report).** Adds a
+**Pairing (SMP)** section to the report: it pairs the device, re-audits, and lists the
+characteristics **unlocked by the encrypted link** (like `audit pairing`).
+With `--smp`, it also captures the SMP mode via `btmon` (method / SC-vs-Legacy /
+key size; run with `sudo`, cf. [`audit`](#audit-escalation-by-level)).
+⚠️ `--pair` **is no longer read-only**: it creates a **bonding** - `unpair`
+to restore the initial state.
 
-Le JSON contient `target` (advertising), `gatt.services[]`, `audit[]` (mêmes
-enregistrements que `audit --json`) et `summary` — directement exploitable pour
-un diff ou un rapport. Les valeurs ne sont présentes **que** si `--values`.
+The JSON contains `target` (advertising), `gatt.services[]`, `audit[]` (same
+records as `audit --json`) and `summary` - directly usable for
+a diff or a report. The values are present **only** if `--values`.
 
-Le **HTML** (`--format html`) est une page **autonome** (CSS inline, thème
-clair/sombre automatique) reprenant les mêmes sections, enrichies : type
-d'adresse classifié, UUIDs groupés par largeur (16/32/128 bits) et verdicts
-d'accès colorés. Pratique à ouvrir dans un navigateur ou à partager.
+The **HTML** (`--format html`) is a **standalone** page (inline CSS, automatic
+light/dark theme) reusing the same sections, enriched: classified address
+type, UUIDs grouped by width (16/32/128 bits) and colored access
+verdicts. Convenient to open in a browser or to share.
 
-**`--diff` (régression / avant-après).** Un `report --json -o base.json` sert de
-**baseline** ; plus tard, `report --diff base.json <mac>` rejoue l'analyse et
-n'affiche **que ce qui a changé** : champs d'advertising stables (type d'adresse,
-flags, UUIDs, MTU), caractéristiques **ajoutées / retirées / modifiées** (propriétés,
-descripteurs), et changements d'**accès** par handle (sévérité, code ATT, taille).
-Les champs volatils (RSSI, tx power, horodatage, valeurs) sont ignorés. **Code de
-sortie `2`** s'il y a des différences, `0` sinon — pratique comme garde de régression
-(ex. avant/après mise à jour firmware ou appairage). Honore `--format json`.
+**`--diff` (regression / before-after).** A `report --json -o base.json` serves as a
+**baseline**; later, `report --diff base.json <mac>` replays the analysis and
+displays **only what has changed**: stable advertising fields (address type,
+flags, UUIDs, MTU), characteristics **added / removed / modified** (properties,
+descriptors), and **access** changes per handle (severity, ATT code, size).
+The volatile fields (RSSI, tx power, timestamp, values) are ignored. **Exit
+code `2`** if there are differences, `0` otherwise - handy as a regression guard
+(e.g. before/after a firmware update or pairing). Honors `--format json`.
 
-### doctor : diagnostiquer l'environnement
+### doctor: diagnose the environment
 
-`doctor` vérifie que la machine est prête **sans se connecter à aucun
-appareil** : version de Python, backends présents (bleak, bluepy), et — sous
-Linux — BlueZ, service `bluetooth`, adaptateur détecté, blocage `rfkill`,
-appartenance au groupe `bluetooth`, présence de `btmgmt`.
+`doctor` checks that the machine is ready **without connecting to any
+device**: Python version, present backends (bleak, bluepy), and - on
+Linux - BlueZ, the `bluetooth` service, detected adapter, `rfkill` block,
+membership of the `bluetooth` group, presence of `btmgmt`.
 
 ```
 python ble_tools.py doctor
-python ble_tools.py --backend bluepy doctor   # vérifie aussi la présence de bluepy
+python ble_tools.py --backend bluepy doctor   # also checks for the presence of bluepy
 ```
 
-Chaque ligne est marquée `✓` (ok), `!` (point à surveiller) ou `✗`
-(prérequis bloquant). Le code de sortie est `0` si l'environnement est prêt,
-`1` s'il manque un prérequis bloquant — pratique en script ou avant une
-démo. C'est le premier réflexe quand un scan ne trouve rien.
+Each line is marked `✓` (ok), `!` (point to watch) or `✗`
+(blocking prerequisite). The exit code is `0` if the environment is ready,
+`1` if a blocking prerequisite is missing - handy in a script or before a
+demo. It is the first thing to try when a scan finds nothing.
 
 ---
 
-## audit sweep : énumération par balayage de handles
+## audit sweep: enumeration by handle sweeping
 
-Les propriétés GATT (`R W N …`) sont **annoncées** et peuvent mentir ; les vraies
-permissions ne se découvrent qu'en **essayant** et en lisant le code d'erreur
-ATT. Mieux : un serveur peut avoir des attributs **cachés**, qui ne sortent pas
-de la découverte GATT mais répondent quand même à une lecture directe par handle.
+The GATT properties (`R W N …`) are **advertised** and can lie; the real
+permissions are only discovered by **trying** and reading the ATT error code.
+Better: a server may have **hidden** attributes, which do not come out
+of GATT discovery but still respond to a direct read by handle.
 
-Le niveau **`sweep`** de l'audit lit **chaque handle** d'une plage en **ATT brut**
-et classe la réponse :
+The audit's **`sweep`** level reads **each handle** of a range in **raw ATT**
+and classifies the response:
 
-- **lisible** → l'attribut existe et fuit sa valeur ;
-- **protégé** → il existe mais refuse (`Read Not Permitted` 0x02, ou sécurité
-  0x05/0x0f) — un `0x02` **prouve l'existence** du handle, utile en énumération ;
-- **vide** (`Attribute Not Found` 0x0a / `Invalid Handle` 0x01) → rien à ce handle.
+- **readable** → the attribute exists and leaks its value;
+- **protected** → it exists but refuses (`Read Not Permitted` 0x02, or security
+  0x05/0x0f) - a `0x02` **proves the existence** of the handle, useful in
+  enumeration;
+- **empty** (`Attribute Not Found` 0x0a / `Invalid Handle` 0x01) → nothing at that handle.
 
-Les handles qui existent mais **n'apparaissent pas** dans la découverte GATT sont
-marqués **⚠️ CACHÉ**.
+Handles that exist but **do not appear** in GATT discovery are
+marked **⚠️ HIDDEN**.
 
 ```
 python3 ble_tools.py audit sweep AC:EB:E6:DA:26:8A
 python3 ble_tools.py audit sweep AC:EB:E6:DA:26:8A -r 0x0001-0x00ff
 ```
 
-Le niveau `sweep` **force automatiquement le backend bluepy** (la lecture ATT
-brute par handle n'est pas possible via bleak/BlueZ, qui ne lit que les attributs
-**découverts**) — pas besoin de taper `--backend bluepy`. bluepy exige des droits
-bas niveau : OK si `bluepy-helper` a le `setcap` (posé par `install.sh`), sinon
-relance en `sudo`. On peut le combiner (`audit gatt,sweep`), et c'est aussi
-dispo en un clic dans l'interface web (bouton **🔍 Sweep**).
+The `sweep` level **automatically forces the bluepy backend** (the raw ATT
+read by handle is not possible via bleak/BlueZ, which only reads the
+**discovered** attributes) - no need to type `--backend bluepy`. bluepy requires
+low-level privileges: OK if `bluepy-helper` has the `setcap` (set by `install.sh`), otherwise
+relaunch with `sudo`. You can combine it (`audit gatt,sweep`), and it is also
+available in one click in the web interface (**🔍 Sweep** button).
 
 ---
 
-## Interface web (ble_web.py)
+## Web interface (ble_web.py)
 
-Une petite **interface web locale** pilote le même moteur depuis le navigateur :
-scanner, se connecter, explorer le GATT, lire/écrire (**hex ou ascii**) et voir
-les **notifications en temps réel**. Pratique pour fouiller un appareil
-interactivement sans retaper des commandes.
+A small **local web interface** drives the same engine from the browser:
+scan, connect, explore the GATT, read/write (**hex or ascii**) and see
+the **notifications in real time**. Handy for digging through a device
+interactively without retyping commands.
 
 ```
-pip install aiohttp          # dépendance (ou : pip install '.[web]')
+pip install aiohttp          # dependency (or: pip install '.[web]')
 python3 ble_web.py           # http://127.0.0.1:8765
 python3 ble_web.py --port 9000 --iface 0
 ```
 
-Lancer **depuis le dossier du dépôt** (`ble_web.html` doit être à côté).
+Launch **from the repository folder** (`ble_web.html` must be alongside it).
 
-- **Scan** → liste des appareils (nom, adresse, type, RSSI, **connectabilité**
-  depuis les flags), triés par signal, avec un filtre nom/adresse. Coche *actif*
-  si le scan passif n'est pas dispo (cf. mode expérimental BlueZ).
-- **Clic sur un appareil** → **vue globale** : un tableau de **toutes** les
-  caractéristiques d'un coup (handle, nom, props, valeur, écriture, abonnement),
-  sans sous-menu à déplier.
-- **Lecture** : chaque valeur s'affiche en **hex + ascii**. **🔄 Lire tout**
-  relit tous les handles lisibles (comme un scan GATT), fait aussi une fois à la
-  connexion ; **auto 5 s** le relance en boucle pour suivre les changements.
-- **Écriture** inline par ligne (format global **hex/ascii** + *avec réponse*).
-- **📡 Tout** : tente `start_notify` sur **chaque** caractéristique, **même
-  celles qui n'annoncent pas** notify/indicate — réflexe pentest, les flags
-  peuvent mentir. Celles qui refusent sont signalées, les autres crachent leurs
-  notifications (flux **SSE** temps réel).
-- **Backend bluepy — notifications non sollicitées.** En bleak, s'abonner exige
-  que la caractéristique annonce notify/indicate et ait un CCCD ; sinon BlueZ
-  refuse. Avec **bluepy**, on peut écouter les notifications **non sollicitées** :
-  l'appareil peut en émettre même sans les annoncer, et bluepy les laisse passer
-  (pas de CCCD écrit). Lance alors le serveur en bluepy (Linux + `sudo`) :
+- **Scan** → list of devices (name, address, type, RSSI, **connectability**
+  from the flags), sorted by signal, with a name/address filter. Tick *active*
+  if the passive scan is not available (cf. BlueZ experimental mode).
+- **Click on a device** → **global view**: a table of **all** the
+  characteristics at once (handle, name, props, value, write, subscription),
+  with no submenu to expand.
+- **Read**: each value is displayed in **hex + ascii**. **🔄 Read all**
+  re-reads every readable handle (like a GATT scan), also done once on
+  connection; **auto 5 s** relaunches it in a loop to follow the changes.
+- **Write** inline per line (global **hex/ascii** format + *with response*).
+- **📡 All**: attempts `start_notify` on **each** characteristic, **even
+  those that do not advertise** notify/indicate - a pentest reflex, the flags
+  can lie. The ones that refuse are flagged, the others spit out their
+  notifications (real-time **SSE** stream).
+- **bluepy backend - unsolicited notifications.** In bleak, subscribing requires
+  that the characteristic advertise notify/indicate and have a CCCD; otherwise BlueZ
+  refuses. With **bluepy**, you can listen to the **unsolicited** notifications:
+  the device can emit them even without advertising them, and bluepy lets them through
+  (no CCCD written). Launch the server in bluepy then (Linux + `sudo`):
   ```
   sudo python3 ble_web.py --backend bluepy
   ```
-  L'abonnement tente d'abord le CCCD normal, puis **retombe sur l'écoute non
-  sollicitée** — chaque ligne indique « 📡 écoute non sollicitée (bluepy) » le cas
-  échéant. Le backend actif est affiché dans l'en-tête.
-- **Journal** (panneau de droite) : l'historique **dans le temps** — n'y
-  apparaissent que les **changements** de valeur et les **notifications**, chacun
-  horodaté et tagué de son handle. La ligne du tableau **flashe** quand sa valeur
-  change.
-- **Clic droit = ✏️ signaler un changement** : un clic droit sur n'importe quel
-  élément (bouton, champ, ligne, texte…) ouvre un menu « Décrire un changement
-  ici ». On tape ce qu'on veut, et l'outil copie dans le presse-papier l'identité
-  exacte du bloc (id, sélecteur, texte) + la demande — prêt à coller pour
-  faire modifier l'interface.
+  The subscription first tries the normal CCCD, then **falls back on unsolicited
+  listening** - each line indicates "📡 unsolicited listen (bluepy)" where
+  applicable. The active backend is displayed in the header.
+- **Log** (right panel): the history **over time** - only the **changes** of
+  value and the **notifications** appear in it, each one
+  timestamped and tagged with its handle. The table row **flashes** when its value
+  changes.
+- **Right click = ✏️ report a change**: a right click on any
+  element (button, field, row, text...) opens a "Describe a change
+  here" menu. You type whatever you want, and the tool copies to the clipboard
+  the exact identity of the block (id, selector, text) + the request - ready to paste
+  to have the interface modified.
 
-> ⚠️ Le serveur n'écoute que sur **127.0.0.1** et permet lecture **et écriture**
-> BLE **sans authentification** : ne jamais l'exposer au réseau. C'est un outil
-> local de pentest.
+> ⚠️ The server only listens on **127.0.0.1** and allows **both** reading and
+> writing BLE **without authentication**: never expose it to the network. It is a
+> local pentest tool.
 
 ---
 
-## Handles : bleak vs gatttool
+## Handles: bleak vs gatttool
 
-Dans la table GATT, une caractéristique occupe au moins deux handles :
+In the GATT table, a characteristic occupies at least two handles:
 
-| Handle | Contenu |
+| Handle | Contents |
 |---|---|
-| N | **Déclaration** : propriétés, UUID et handle de la valeur |
-| N + 1 | **Valeur** de la caractéristique |
-| N + 2, ... | Descripteurs éventuels (CCCD...) |
+| N | **Declaration**: properties, UUID and value handle |
+| N + 1 | **Value** of the characteristic |
+| N + 2, ... | Possible descriptors (CCCD...) |
 
-- **bleak** désigne une caractéristique par sa **déclaration** (N).
-- **gatttool, bluepy** et la plupart des writeups utilisent la **valeur** (N + 1).
+- **bleak** designates a characteristic by its **declaration** (N).
+- **gatttool, bluepy** and most writeups use the **value** (N + 1).
 
-Règle : **handle gatttool = handle bleak + 1**. La commande `info` affiche les
-deux colonnes côte à côte.
+Rule: **gatttool handle = bleak handle + 1**. The `info` command displays the
+two columns side by side.
 
-Pour les descripteurs, il n'y a pas de décalage : les deux colonnes sont
-identiques.
+For descriptors, there is no offset: the two columns are
+identical.
 
 ---
 
-## Désigner une cible
+## Choosing a target
 
-`read`, `write` et `listen` acceptent trois façons de désigner la cible :
+`read`, `write` and `listen` accept three ways to designate the target:
 
 ```
-read AC:EB:E6:DA:26:8A 0x2b          # handle positionnel
-read AC:EB:E6:DA:26:8A --hex 2b      # handle avec --hex (0x facultatif)
+read AC:EB:E6:DA:26:8A 0x2b          # positional handle
+read AC:EB:E6:DA:26:8A --hex 2b      # handle with --hex (0x optional)
 read AC:EB:E6:DA:26:8A --uuid 0000ff02-0000-1000-8000-00805f9b34fb
 ```
 
-Résolution d'un handle, dans l'ordre :
+Resolving a handle, in order:
 
-1. une caractéristique déclarée à ce handle (numérotation bleak) ;
-2. un descripteur à ce handle ;
-3. une caractéristique dont la **valeur** est à ce handle (numérotation
-   gatttool). L'outil l'indique :
-   `[INFO] 0x002c est le handle de valeur de la caractéristique 0x002b`.
+1. a characteristic declared at that handle (bleak numbering);
+2. a descriptor at that handle;
+3. a characteristic whose **value** is at that handle (gatttool
+   numbering). The tool indicates it:
+   `[INFO] 0x002c is the value handle of characteristic 0x002b`.
 
-On peut donc recopier tels quels les handles d'un tutoriel gatttool.
+You can therefore copy the handles from a gatttool tutorial as-is.
 
-Avec `--uuid`, si plusieurs caractéristiques partagent le même UUID, préférer
-le handle.
-
----
-
-## Format des valeurs
-
-Les valeurs lues sont affichées :
-
-- en **texte** si elles se décodent en UTF-8 imprimable (les `\x00` de fin
-  sont retirés) ;
-- sinon en **hexadécimal** (`0100`, `c9`, ...).
-
-Une valeur vide s'affiche comme une chaîne vide.
+With `--uuid`, if several characteristics share the same UUID, prefer
+the handle.
 
 ---
 
-## Limites selon la plateforme
+## Value format
 
-| Fonction | Windows | Linux (BlueZ) | macOS |
+The values read are displayed:
+
+- as **text** if they decode to printable UTF-8 (the trailing `\x00`
+  are removed);
+- otherwise as **hexadecimal** (`0100`, `c9`, ...).
+
+An empty value is displayed as an empty string.
+
+---
+
+## Platform limitations
+
+| Feature | Windows | Linux (BlueZ) | macOS |
 |---|---|---|---|
-| Scan, connexion, lecture, écriture | ✅ | ✅ | ✅ |
-| Notifications / indications annoncées | ✅ | ✅ | ✅ |
-| Notifications **non annoncées** (sans abonnement) | ❌ ignorées par le système | ❌ via bleak, ✅ avec `--backend bluepy` | ❌ |
-| Choisir la MTU | ❌ négociée par Windows (souvent 500+) | ❌ via bleak, ✅ avec `--backend bluepy --mtu N` | ❌ |
-| Changer la MAC de l'adaptateur (`--spoof-mac`) | ❌ | ✅ (`btmgmt`, sudo) | ❌ |
-| Adresse MAC des appareils | ✅ | ✅ | ❌ (UUID opaques) |
-| Services `0x1800` / `0x1801` visibles | ✅ | ✅ | ⚠️ parfois masqués |
+| Scan, connect, read, write | ✅ | ✅ | ✅ |
+| Advertised notifications / indications | ✅ | ✅ | ✅ |
+| **Unadvertised** notifications (without subscription) | ❌ ignored by the system | ❌ via bleak, ✅ with `--backend bluepy` | ❌ |
+| Choose the MTU | ❌ negotiated by Windows (often 500+) | ❌ via bleak, ✅ with `--backend bluepy --mtu N` | ❌ |
+| Change the adapter's MAC (`--spoof-mac`) | ❌ | ✅ (`btmgmt`, sudo) | ❌ |
+| Devices' MAC address | ✅ | ✅ | ❌ (opaque UUIDs) |
+| `0x1800` / `0x1801` services visible | ✅ | ✅ | ⚠️ sometimes masked |
 
-Pour ce qui est impossible sous Windows, une machine Linux (ou un Raspberry Pi)
-avec BlueZ fait l'affaire.
+For what is impossible on Windows, a Linux machine (or a Raspberry Pi)
+with BlueZ will do the job.
 
-### Périmètre : BLE uniquement, pas de Bluetooth Classic
+### Scope: BLE only, no Bluetooth Classic
 
-L'outil ne voit et ne manipule que du **BLE (LE)**. Les deux backends sont des
-piles LE-only : bleak scanne via WinRT (annonceurs BLE seulement) et bluepy est
-un wrapper BlueZ LE (`hcitool lescan`). Un appareil **Bluetooth Classic
-(BR/EDR)** — typiquement l'audio : casque, enceinte, kit mains libres — ne
-remonte donc **jamais** dans `recon`. Un appareil *dual-mode* n'apparaît que
-parce qu'il annonce aussi en LE ; on le voit par sa face BLE, pas par sa face
-audio. C'est cohérent avec le modèle de l'outil : le GATT (lire / écrire /
-notify) est un concept BLE ; le Classic utilise des profils SDP (A2DP, HFP, HID)
-et un tout autre modèle.
+The tool only sees and manipulates **BLE (LE)**. Both backends are
+LE-only stacks: bleak scans via WinRT (BLE advertisers only) and bluepy is
+a BlueZ LE wrapper (`hcitool lescan`). A **Bluetooth Classic
+(BR/EDR)** device - typically audio: headset, speaker, hands-free kit - therefore
+**never** shows up in `recon`. A *dual-mode* device only appears
+because it also advertises in LE; you see it through its BLE face, not its
+audio face. This is consistent with the tool's model: GATT (read / write /
+notify) is a BLE concept; Classic uses SDP profiles (A2DP, HFP, HID)
+and a completely different model.
 
-**Piste (non implémentée).** Couvrir le Classic demanderait une sous-commande
-distincte, sous Linux uniquement, s'appuyant sur `btmgmt find` (découverte
-LE + BR/EDR) ou `bluetoothctl` / `hcitool scan`, en gardant strictement séparés
-le « monde BLE » (GATT) et le « monde Classic » (SDP). Ce serait presque un
-second outil greffé à côté, pas une extension des commandes actuelles.
+**Lead (not implemented).** Covering Classic would require a separate
+subcommand, on Linux only, relying on `btmgmt find` (LE + BR/EDR
+discovery) or `bluetoothctl` / `hcitool scan`, keeping the
+"BLE world" (GATT) and the "Classic world" (SDP) strictly separate. It would be almost a
+second tool grafted alongside, not an extension of the current commands.
 
 ---
 
-## Dépannage
+## Troubleshooting
 
-**`Erreur : Device with address ... was not found.`**
-L'appareil n'est pas à portée, est éteint, ou déjà connecté à un autre hôte
-(un périphérique BLE n'accepte souvent qu'une connexion). Le vérifier avec
-`recon`, fermer les autres outils connectés, ou redémarrer l'appareil.
+**`Error: Device with address ... was not found.`**
+The device is not in range, is off, or is already connected to another host
+(a BLE peripheral often accepts only one connection). Check it with
+`recon`, close the other connected tools, or restart the device.
 
-**Les services ne correspondent pas après un reflash**
-Windows met en cache la table GATT. Relancer avec `--no-cache`, ou supprimer
-l'appareil dans *Paramètres > Bluetooth* s'il y a été appairé.
+**The services do not match after a reflash**
+Windows caches the GATT table. Relaunch with `--no-cache`, or remove
+the device in *Settings > Bluetooth* if it was paired there.
 
-**`Erreur : Aucune caractéristique ni descripteur au handle 0x....`**
-Le handle n'existe pas. Vérifier avec `info --desc`.
+**`Error: No characteristic or descriptor at handle 0x....`**
+The handle does not exist. Check with `info --desc`.
 
-**`listen` ne reçoit rien**
-Soit l'appareil n'envoie qu'après une écriture (utiliser
-`write ... --listen`), soit la caractéristique n'annonce pas `N` / `I` (voir
-les limites ci-dessus).
+**`listen` receives nothing**
+Either the device only sends after a write (use
+`write ... --listen`), or the characteristic does not advertise `N` / `I` (see
+the limitations above).
 
-**`--backend bluepy n'est disponible que sous Linux`**
-bluepy n'existe que pour BlueZ : sous Windows et macOS, rester sur bleak.
+**`--backend bluepy is only available on Linux`**
+bluepy only exists for BlueZ: on Windows and macOS, stay on bleak.
 
-**bluepy : `scan impossible (lancer avec sudo ?)`**
-Le scan bluepy demande les droits root. Lancer avec `sudo`, ou donner les
-capacités à l'assistant une fois pour toutes :
+**bluepy: `scan failed (run with sudo?)`**
+The bluepy scan requires root privileges. Launch with `sudo`, or give the
+capabilities to the helper once and for all:
 `sudo setcap cap_net_raw,cap_net_admin+eip $(python3 -c "import bluepy,os;print(os.path.dirname(bluepy.__file__))")/bluepy-helper`
 
-**Caractères bizarres dans le tableau**
-La console doit être en UTF-8 pour les bordures. Sous cmd : `chcp 65001`.
-Si le tableau est coupé, élargir la fenêtre ou utiliser `info -c`.
+**Weird characters in the table**
+The console must be in UTF-8 for the borders. Under cmd: `chcp 65001`.
+If the table is cut off, widen the window or use `info -c`.
 
 ---
 
-## Écrire ses propres scripts
+## Writing your own scripts
 
-Pour quelques opérations à la main, le mode [`shell`](#shell--session-interactive)
-suffit. Pour en enchaîner beaucoup automatiquement, mieux vaut un script Python
-qui garde **une seule connexion** ouverte : chaque appel à `ble_tools.py` coûte une
-connexion complète (1 à 3 s), alors qu'une opération dans une connexion déjà
-ouverte prend quelques dizaines de millisecondes.
+For a few manual operations, the [`shell`](#shell-interactive-session) mode
+is enough. To chain many of them automatically, a Python script that keeps
+**a single connection** open is better: each call to `ble_tools.py` costs a full
+connection (1 to 3 s), whereas an operation within an already-open
+connection takes a few tens of milliseconds.
 
-Squelette :
+Skeleton:
 
 ```python
 import asyncio
@@ -1098,16 +1116,16 @@ ADDR = "AC:EB:E6:DA:26:8A"
 
 async def main():
     async with BleakClient(ADDR, timeout=20) as client:
-        # lecture (handle bleak)
+        # read (bleak handle)
         data = await client.read_gatt_char(0x29)
         print(data.decode(errors="replace"))
 
-        # écriture avec réponse
+        # write with response
         await client.write_gatt_char(0x2B, b"test", response=True)
 
-        # notifications : s'abonner avant de déclencher
+        # notifications: subscribe before triggering
         def on_notify(sender, data):
-            print("notif :", bytes(data))
+            print("notif:", bytes(data))
         await client.start_notify(0x3F, on_notify)
         await client.write_gatt_char(0x3F, b"test", response=True)
         await asyncio.sleep(3)
@@ -1116,12 +1134,12 @@ async def main():
 asyncio.run(main())
 ```
 
-Rappels :
+Reminders:
 
-- les handles passés à `read_gatt_char` / `write_gatt_char` sont ceux de
-  **bleak** (déclaration) ;
-- `response=False` (Write Command) n'est accepté que si la caractéristique
-  annonce `w` ;
-- `client.services` permet de parcourir services, caractéristiques et
-  descripteurs ;
-- `client.mtu_size` donne la MTU négociée.
+- the handles passed to `read_gatt_char` / `write_gatt_char` are the
+  **bleak** ones (declaration);
+- `response=False` (Write Command) is only accepted if the characteristic
+  advertises `w`;
+- `client.services` lets you walk through services, characteristics and
+  descriptors;
+- `client.mtu_size` gives the negotiated MTU.

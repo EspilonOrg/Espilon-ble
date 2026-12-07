@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
-"""Interface web locale pour ble_tools.
+"""Local web interface for ble_tools.
 
-Un petit serveur aiohttp (sur 127.0.0.1 par défaut) qui pilote le même moteur
-bleak que ble_tools.py : scanner, se connecter, explorer le GATT, lire/écrire
-(hex ou ascii), et s'abonner aux notifications — y compris « s'abonner à TOUT »
-(force, en ignorant les propriétés annoncées : réflexe pentest, les flags
-peuvent mentir). Les notifications arrivent en temps réel via un flux SSE.
+A small aiohttp server (on 127.0.0.1 by default) that drives the same bleak
+engine as ble_tools.py: scan, connect, explore GATT, read/write (hex or ascii),
+and subscribe to notifications -- including "subscribe to EVERYTHING" (force,
+ignoring the advertised properties: a pentest reflex, since flags can lie).
+Notifications arrive in real time over an SSE stream.
 
-Lancement :  python3 ble_web.py            (http://127.0.0.1:8765)
-             python3 ble_web.py --port 9000 --iface 0
+Launch:  python3 ble_web.py            (http://127.0.0.1:8765)
+         python3 ble_web.py --port 9000 --iface 0
 
-⚠️ N'écoute que sur 127.0.0.1 : ne pas exposer au réseau (il permet lecture ET
-écriture BLE sans authentification). C'est un outil local de pentest.
+WARNING: listens on 127.0.0.1 only -- do not expose it to the network (it allows
+BLE reads AND writes without authentication). This is a local pentest tool.
 """
 import argparse
 import asyncio
@@ -23,9 +23,9 @@ from pathlib import Path
 
 from aiohttp import web
 
-# ble_tools gère l'ajout du site --user sous sudo (pour bluepy) PUIS importe bleak ;
-# on l'importe en premier et on réutilise son BleakClient, pour que --backend bluepy
-# (qui exige sudo) ne casse pas l'import de bleak installé en --user.
+# ble_tools handles adding the --user site under sudo (for bluepy) THEN imports
+# bleak; we import it first and reuse its BleakClient, so that --backend bluepy
+# (which requires sudo) does not break the import of a --user-installed bleak.
 import ble_tools as bt
 BleakClient = bt.BleakClient
 
@@ -33,12 +33,12 @@ HERE = Path(__file__).resolve().parent
 
 
 def _ascii(data: bytes) -> str:
-    """Rendu ascii imprimable (octets non imprimables -> '.')."""
+    """Printable ascii rendering (non-printable bytes -> '.')."""
     return "".join(chr(b) if 32 <= b < 127 else "." for b in data)
 
 
 def _dev_json(e: dict) -> dict:
-    """Sérialise une entrée de scan (bytes -> hex) pour le front."""
+    """Serialize a scan entry (bytes -> hex) for the front end."""
     return {
         "address": e["address"],
         "name": e["name"],
@@ -59,13 +59,13 @@ def _dev_json(e: dict) -> dict:
 class State:
     def __init__(self, iface="0", backend="bleak"):
         self.iface = iface
-        self.backend = backend                    # "bleak" ou "bluepy"
+        self.backend = backend                    # "bleak" or "bluepy"
         self.adapter_kw = {"bluez": {"adapter": f"hci{iface}"}} if bt.IS_LINUX else {}
         self.client = None
         self.address: str | None = None
         self.subscribed: dict[int, object] = {}   # handle -> char
         self.sse: set[asyncio.Queue] = set()
-        self.lock = asyncio.Lock()                # sérialise les opérations BLE
+        self.lock = asyncio.Lock()                # serializes BLE operations
 
     def new_client(self, address):
         if self.backend == "bluepy":
@@ -80,7 +80,7 @@ class State:
 
     def broadcast(self, kind: str, payload: dict):
         for q in list(self.sse):
-            with suppress(Exception):  # file pleine : on laisse tomber l'event
+            with suppress(Exception):  # queue full: drop the event
                 q.put_nowait({"kind": kind, **payload})
 
     def _on_notify(self, sender, data: bytes):
@@ -91,7 +91,7 @@ class State:
     def _on_disconnect(self, _client):
         self.subscribed.clear()
         self.broadcast("status", {"connected": False,
-                                  "message": f"Déconnecté de {self.address}"})
+                                  "message": f"Disconnected from {self.address}"})
 
 
 # --------------------------------------------------------------------- routes
@@ -115,7 +115,7 @@ async def api_connect(request):
     body = await request.json()
     address = body.get("address")
     if not address:
-        return web.json_response({"ok": False, "error": "adresse manquante"})
+        return web.json_response({"ok": False, "error": "missing address"})
     async with st.lock:
         if st.client is not None and st.client.is_connected:
             with suppress(Exception):
@@ -130,7 +130,7 @@ async def api_connect(request):
         st.address = address.upper()
         gatt = {"services": bt._gatt_structure(client)}
     st.broadcast("status", {"connected": True, "address": st.address,
-                            "message": f"Connecté à {st.address}"})
+                            "message": f"Connected to {st.address}"})
     return web.json_response({"ok": True, "address": st.address,
                              "mtu": getattr(client, "mtu_size", None), "gatt": gatt})
 
@@ -151,7 +151,7 @@ async def api_read(request):
     body = await request.json()
     handle = int(body["handle"])
     if st.client is None or not st.client.is_connected:
-        return web.json_response({"ok": False, "error": "pas connecté"})
+        return web.json_response({"ok": False, "error": "not connected"})
     try:
         async with st.lock:
             kind, obj = bt.resolve(st.client, handle=handle)
@@ -175,9 +175,9 @@ async def api_write(request):
     try:
         value = bytes.fromhex(raw.replace(" ", "")) if fmt == "hex" else raw.encode("utf-8")
     except ValueError as e:
-        return web.json_response({"ok": False, "error": f"hex invalide : {e}"})
+        return web.json_response({"ok": False, "error": f"invalid hex: {e}"})
     if st.client is None or not st.client.is_connected:
-        return web.json_response({"ok": False, "error": "pas connecté"})
+        return web.json_response({"ok": False, "error": "not connected"})
     try:
         async with st.lock:
             kind, obj = bt.resolve(st.client, handle=handle)
@@ -195,11 +195,11 @@ def _all_chars(client):
 
 
 async def api_read_all(request):
-    """Lit en une passe toutes les caractéristiques LISIBLES (comme un scan GATT).
-    Renvoie une valeur par handle ; sert au rafraîchissement périodique côté front."""
+    """Read every READABLE characteristic in one pass (like a GATT scan).
+    Returns one value per handle; used for the front end's periodic refresh."""
     st = request.app["state"]
     if st.client is None or not st.client.is_connected:
-        return web.json_response({"ok": False, "error": "pas connecté"})
+        return web.json_response({"ok": False, "error": "not connected"})
     out = []
     async with st.lock:
         for char in _all_chars(st.client):
@@ -217,19 +217,19 @@ async def api_read_all(request):
 
 
 async def api_sweep(request):
-    """Balaye les handles en lecture ATT brute (bluepy) pour révéler les attributs
-    cachés. Classe chaque handle par le code d'erreur ATT."""
+    """Sweep handles with raw ATT reads (bluepy) to reveal hidden attributes.
+    Classifies each handle by its ATT error code."""
     st = request.app["state"]
     if st.client is None or not st.client.is_connected:
-        return web.json_response({"ok": False, "error": "pas connecté"})
+        return web.json_response({"ok": False, "error": "not connected"})
     if st.backend != "bluepy":
         return web.json_response({"ok": False, "error":
-            "le balayage exige le backend bluepy (lecture ATT brute par handle). "
-            "Relance : sudo python3 ble_web.py --backend bluepy"})
+            "the sweep requires the bluepy backend (raw ATT read by handle). "
+            "Relaunch: sudo python3 ble_web.py --backend bluepy"})
     body = await request.json()
     start = max(1, int(body.get("start", 0x0001)))
     end = min(0xFFFF, int(body.get("end", 0x00FF)))
-    if end - start > 0x600:                     # garde-fou (temps)
+    if end - start > 0x600:                     # safety guard (time)
         end = start + 0x600
     known = set()
     for svc in st.client.services:
@@ -240,12 +240,12 @@ async def api_sweep(request):
         for h in range(start, end + 1):
             try:
                 data = bytes(await st.client.read_gatt_descriptor(h))
-                out.append({"handle": h, "etat": "lisible", "detail": f"{len(data)} o",
+                out.append({"handle": h, "state": "readable", "detail": f"{len(data)} B",
                             "hex": data.hex(), "ascii": _ascii(data), "hidden": h not in known})
             except Exception as e:  # noqa: BLE001
-                etat, detail = bt._sweep_classify(e)
-                if etat != "vide":
-                    out.append({"handle": h, "etat": etat, "detail": detail,
+                state, detail = bt._sweep_classify(e)
+                if state != "empty":
+                    out.append({"handle": h, "state": state, "detail": detail,
                                 "hidden": h not in known})
             if not st.client.is_connected:
                 break
@@ -253,12 +253,12 @@ async def api_sweep(request):
 
 
 async def api_subscribe(request):
-    """Abonne aux notifications. body.handles = liste, ou body.all = True pour
-    TOUTES les caractéristiques (force : on ignore les propriétés annoncées)."""
+    """Subscribe to notifications. body.handles = list, or body.all = True for
+    ALL characteristics (force: we ignore the advertised properties)."""
     st = request.app["state"]
     body = await request.json()
     if st.client is None or not st.client.is_connected:
-        return web.json_response({"ok": False, "error": "pas connecté"})
+        return web.json_response({"ok": False, "error": "not connected"})
     if body.get("all"):
         chars = _all_chars(st.client)
     else:
@@ -280,9 +280,9 @@ async def api_subscribe(request):
             try:
                 mode = "cccd"
                 if bluepy:
-                    # bluepy : abonnement normal (CCCD) si possible, sinon écoute
-                    # NON SOLLICITÉE — capte ce que l'appareil pousse même s'il
-                    # n'annonce pas notify/indicate (les flags peuvent mentir).
+                    # bluepy: normal subscription (CCCD) if possible, otherwise
+                    # UNSOLICITED listening -- captures whatever the device pushes
+                    # even if it does not advertise notify/indicate (flags can lie).
                     try:
                         await st.client.start_notify(char, st._on_notify, enable_cccd=True)
                     except Exception:  # noqa: BLE001
@@ -303,7 +303,7 @@ async def api_unsubscribe(request):
     st = request.app["state"]
     body = await request.json()
     if st.client is None or not st.client.is_connected:
-        return web.json_response({"ok": False, "error": "pas connecté"})
+        return web.json_response({"ok": False, "error": "not connected"})
     targets = list(st.subscribed) if body.get("all") else [int(h) for h in body.get("handles", [])]
     async with st.lock:
         for h in targets:
@@ -325,7 +325,7 @@ async def api_status(request):
 
 
 async def api_events(request):
-    """Flux SSE : pousse les notifications et changements d'état au navigateur."""
+    """SSE stream: pushes notifications and status changes to the browser."""
     st = request.app["state"]
     resp = web.StreamResponse(headers={
         "Content-Type": "text/event-stream", "Cache-Control": "no-cache",
@@ -334,13 +334,13 @@ async def api_events(request):
     q: asyncio.Queue = asyncio.Queue()
     st.sse.add(q)
     try:
-        await resp.write(": connecté\n\n".encode("utf-8"))
+        await resp.write(": connected\n\n".encode("utf-8"))
         while True:
             try:
                 evt = await asyncio.wait_for(q.get(), timeout=15)
                 await resp.write(f"data: {json.dumps(evt)}\n\n".encode("utf-8"))
             except asyncio.TimeoutError:
-                await resp.write(b": ping\n\n")  # garde la connexion vivante
+                await resp.write(b": ping\n\n")  # keeps the connection alive
     except (asyncio.CancelledError, ConnectionResetError):
         pass
     finally:
@@ -374,26 +374,26 @@ def build_app(iface="0", backend="bleak"):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Interface web locale pour ble_tools")
-    ap.add_argument("--host", default="127.0.0.1", help="Adresse d'écoute (défaut : 127.0.0.1)")
-    ap.add_argument("--port", type=int, default=8765, help="Port (défaut : 8765)")
-    ap.add_argument("--iface", default="0", help="Interface HCI (Linux ; défaut : 0)")
+    ap = argparse.ArgumentParser(description="Local web interface for ble_tools")
+    ap.add_argument("--host", default="127.0.0.1", help="Listen address (default: 127.0.0.1)")
+    ap.add_argument("--port", type=int, default=8765, help="Port (default: 8765)")
+    ap.add_argument("--iface", default="0", help="HCI interface (Linux; default: 0)")
     ap.add_argument("--backend", choices=("bleak", "bluepy"), default="bleak",
-                    help="bluepy (Linux + sudo) capte aussi les notifications NON SOLLICITÉES "
-                         "sur n'importe quelle caractéristique ; défaut : bleak")
+                    help="bluepy (Linux + sudo) also captures UNSOLICITED notifications "
+                         "on any characteristic; default: bleak")
     args = ap.parse_args()
     if args.host not in ("127.0.0.1", "localhost", "::1"):
-        print(f"⚠️  Écoute sur {args.host} : accessible depuis le réseau. "
-              "Cet outil permet lecture/écriture BLE sans auth — à n'utiliser que local.")
+        print(f"WARNING: listening on {args.host}: reachable from the network. "
+              "This tool allows BLE read/write without auth -- use locally only.")
     if args.backend == "bluepy":
         if not bt.IS_LINUX:
-            print("[ERROR] --backend bluepy n'est disponible que sous Linux.")
+            print("[ERROR] --backend bluepy is only available on Linux.")
             raise SystemExit(1)
         if hasattr(os, "geteuid") and os.geteuid() != 0:
-            print("⚠️  --backend bluepy exige les droits root : relance avec "
-                  "« sudo python3 ble_web.py --backend bluepy ». Sans sudo, scan/"
-                  "connexion échoueront.")
-    print(f"▶ Interface BLE ({args.backend}) sur http://{args.host}:{args.port}  (Ctrl+C pour arrêter)")
+            print("WARNING: --backend bluepy requires root: relaunch with "
+                  "'sudo python3 ble_web.py --backend bluepy'. Without sudo, scan/"
+                  "connect will fail.")
+    print(f"> BLE interface ({args.backend}) on http://{args.host}:{args.port}  (Ctrl+C to stop)")
     web.run_app(build_app(args.iface, args.backend), host=args.host, port=args.port, print=None)
 
 
