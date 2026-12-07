@@ -38,11 +38,15 @@ header h1{font-size:1.02rem;margin:0}
 #scanView{padding:14px;overflow:auto}
 .toolbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:12px}
 .devlist{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:10px}
+.devlist.list{display:flex;flex-direction:column;gap:6px}
 .dev{display:flex;gap:10px;align-items:center;padding:.55rem .7rem;border:1px solid var(--border);
 border-radius:10px;cursor:pointer;background:var(--card)}
 .dev:hover{border-color:var(--accent);background:var(--sel)}
 .dev .nm{font-weight:600}.dev .meta{color:var(--muted);font-size:.8rem;margin-top:.1rem}
 .dev .rssi{margin-left:auto;color:var(--muted);white-space:nowrap;font-variant-numeric:tabular-nums}
+.devlist.list .dev{padding:.35rem .6rem}
+.devlist.list .dev .meta:last-child{display:none}
+.devlist.list .dev .meta{display:inline;margin-top:0;margin-left:.5rem}
 
 /* device = barre + corps (tableau + journal) */
 #dbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:9px 14px;
@@ -124,6 +128,8 @@ border:1px solid var(--border);border-radius:7px;padding:.45rem;font:inherit}
     <label><input type="checkbox" id="active" checked> actif</label>
     <label>durée <input type="number" id="timeout" value="6" min="2" max="30" style="width:3.4rem"> s</label>
     <input type="text" id="filter" placeholder="filtrer (nom/adresse)" oninput="renderDevices()" style="min-width:190px">
+    <label><input type="checkbox" id="named" onchange="renderDevices()"> avec nom</label>
+    <button class="sec sm" id="viewToggle" onclick="toggleView()" title="basculer liste / cartes">▦ Cartes</button>
     <span class="grow"></span><span id="scanMsg" class="muted"></span>
   </div>
   <div class="devlist" id="devices"><p class="muted">Lance un scan pour voir les appareils.</p></div>
@@ -242,10 +248,21 @@ function connBadge(d){
   if(f.length)return '<span class="b" title="'+esc(f.join(', '))+'">flags ✓</span>';
   return '<span class="b">connectable ?</span>';
 }
+let viewMode='card';           // 'card' = cartes complètes, 'list' = liste compacte
+function toggleView(){
+  viewMode=viewMode==='card'?'list':'card';
+  $('#viewToggle').textContent=viewMode==='card'?'▦ Cartes':'☰ Liste';
+  renderDevices();
+}
 function renderDevices(){
   const f=($('#filter').value||'').toLowerCase();
-  const list=devices.filter(d=>!f||(d.name||'').toLowerCase().includes(f)||d.address.toLowerCase().includes(f));
-  $('#devices').innerHTML=list.map(d=>`
+  const onlyNamed=$('#named').checked;
+  const list=devices
+    .filter(d=>!onlyNamed||(d.name||'').trim())
+    .filter(d=>!f||(d.name||'').toLowerCase().includes(f)||d.address.toLowerCase().includes(f));
+  const box=$('#devices');
+  box.classList.toggle('list',viewMode==='list');
+  box.innerHTML=list.map(d=>`
     <div class="dev" onclick='connect(${JSON.stringify(d.address)})'>
       <div style="min-width:0">
         <div class="nm">${esc(d.name||'<inconnu>')}</div>
