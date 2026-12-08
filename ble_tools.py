@@ -789,7 +789,9 @@ async def show_info(client, show_all=False, show_desc=False, compact=False):
             value = ""
             if "read" in char.properties:
                 try:
-                    value = fmt_value(await client.read_gatt_char(char))
+                    value = fmt_value(await asyncio.wait_for(client.read_gatt_char(char), 12))
+                except asyncio.TimeoutError:
+                    value = "[Error] read timed out (security elevation?)"
                 except Exception as e:
                     value = f"[Error] {e}"
             rows.append((short(svc.uuid) if first else "", short(char.uuid),
@@ -1889,6 +1891,51 @@ async def _bluez_pairing_agent():
                 await mgr.call_unregister_agent(path)
         with contextlib.suppress(Exception):
             bus.disconnect()
+
+
+async def _bluez_free_held_device(address, iface="0"):
+    """Best-effort: if BlueZ holds the device connected (e.g. after bonding), it no
+    longer advertises and a scan-based connect fails with 'not found'. Disconnect it
+    at the BlueZ level so it re-advertises and the normal connect finds it — the
+    equivalent of a manual 'bluetoothctl disconnect', done by the tool. No-op if the
+    device is unknown or not connected. Linux/bleak only."""
+    if not IS_LINUX:
+        return
+    try:
+        from dbus_fast.aio import MessageBus
+        from dbus_fast import BusType
+    except Exception:
+        return
+    adapter = re.sub(r"\D", "", str(iface)) or "0"
+    prefix = f"/org/bluez/hci{adapter}/"
+    target = address.upper()
+    bus = None
+    try:
+        bus = await MessageBus(bus_type=BusType.SYSTEM).connect()
+        intro = await bus.introspect("org.bluez", "/")
+        om = bus.get_proxy_object("org.bluez", "/", intro).get_interface(
+            "org.freedesktop.DBus.ObjectManager")
+        objects = await om.call_get_managed_objects()
+        for path, ifaces in objects.items():
+            dev = ifaces.get("org.bluez.Device1")
+            if not path.startswith(prefix) or not dev:
+                continue
+            props = {k: v.value for k, v in dev.items()}
+            if str(props.get("Address", "")).upper() != target:
+                continue
+            if not props.get("Connected"):
+                return  # known but not held: nothing to free
+            dintro = await bus.introspect("org.bluez", path)
+            d1 = bus.get_proxy_object("org.bluez", path, dintro).get_interface("org.bluez.Device1")
+            with contextlib.suppress(Exception):
+                await d1.call_disconnect()
+            return
+    except Exception:  # noqa: BLE001 — best effort
+        return
+    finally:
+        with contextlib.suppress(Exception):
+            if bus is not None:
+                bus.disconnect()
 
 
 async def pair(client, backend="bleak", suggest_reaudit=True):
@@ -3149,6 +3196,11 @@ async def main(args):
         # So we run it outside a connection.
         await unpair(client, backend=args.backend)
         return
+
+    # A device BlueZ still holds connected (e.g. right after bonding) no longer
+    # advertises, so the scan-based connect below would fail with 'not found'.
+    # Free it first so it re-advertises — no manual 'bluetoothctl disconnect' needed.
+    await _bluez_free_held_device(args.mac, args.iface)
 
     async with client:
         if args.mtu is not None:
