@@ -1758,17 +1758,102 @@ def _json_probe(res, show_values):
     return out
 
 
+@contextlib.asynccontextmanager
+async def _bluez_pairing_agent():
+    """On Linux/BlueZ, temporarily register a NoInputNoOutput pairing agent and
+    make it the default, so pairing negotiates Just Works instead of the desktop
+    agent's authenticated (Passkey / Numeric Comparison) flow — which otherwise
+    makes 'pair' fail with AuthenticationFailed against a Just Works peripheral.
+    Best-effort: if D-Bus/BlueZ is unavailable or refuses, pairing proceeds with
+    the system default agent."""
+    if not IS_LINUX:
+        yield None
+        return
+    try:
+        from dbus_fast.aio import MessageBus
+        from dbus_fast.service import ServiceInterface, method
+        from dbus_fast import BusType
+    except Exception:
+        yield None
+        return
+
+    class _Agent(ServiceInterface):
+        def __init__(self):
+            super().__init__("org.bluez.Agent1")
+        @method()
+        def Release(self):  # noqa: N802 (BlueZ method names)
+            pass
+        @method()
+        def RequestPinCode(self, device: 'o') -> 's':  # noqa: N802
+            return "0000"
+        @method()
+        def DisplayPinCode(self, device: 'o', pincode: 's'):  # noqa: N802
+            pass
+        @method()
+        def RequestPasskey(self, device: 'o') -> 'u':  # noqa: N802
+            return 0
+        @method()
+        def DisplayPasskey(self, device: 'o', passkey: 'u', entered: 'q'):  # noqa: N802
+            pass
+        @method()
+        def RequestConfirmation(self, device: 'o', passkey: 'u'):  # noqa: N802
+            return  # returning (no exception) accepts -> Just Works
+        @method()
+        def RequestAuthorization(self, device: 'o'):  # noqa: N802
+            return
+        @method()
+        def AuthorizeService(self, device: 'o', uuid: 's'):  # noqa: N802
+            return
+        @method()
+        def Cancel(self):  # noqa: N802
+            pass
+
+    bus = None
+    mgr = None
+    path = "/org/ble_tools/agent"
+    registered = False
+    try:
+        bus = await MessageBus(bus_type=BusType.SYSTEM).connect()
+        bus.export(path, _Agent())
+        intro = await bus.introspect("org.bluez", "/org/bluez")
+        mgr = bus.get_proxy_object("org.bluez", "/org/bluez", intro).get_interface("org.bluez.AgentManager1")
+        await mgr.call_register_agent(path, "NoInputNoOutput")
+        with contextlib.suppress(Exception):
+            await mgr.call_request_default_agent(path)
+        registered = True
+        print("[INFO] Just Works pairing agent active (NoInputNoOutput).")
+    except Exception as e:  # noqa: BLE001
+        print(f"[INFO] Could not register a NoInputNoOutput agent ({e}); "
+              "using the system default agent (Just Works pairing may fail on desktops).")
+        with contextlib.suppress(Exception):
+            if bus is not None:
+                bus.disconnect()
+        yield None
+        return
+    try:
+        yield bus
+    finally:
+        with contextlib.suppress(Exception):
+            if registered and mgr is not None:
+                await mgr.call_unregister_agent(path)
+        with contextlib.suppress(Exception):
+            bus.disconnect()
+
+
 async def pair(client, backend="bleak", suggest_reaudit=True):
     """Starts SMP pairing. The negotiation (Just Works / Passkey / LE Secure
     Connections) is handled by the device and the system; we report the result.
     Once paired, the link is encrypted: re-running 'audit' shows what becomes
-    accessible. suggest_reaudit=False when the caller already re-audits (audit pairing)."""
+    accessible. suggest_reaudit=False when the caller already re-audits (audit pairing).
+    On Linux we register a NoInputNoOutput agent for the duration (see
+    _bluez_pairing_agent) so Just Works pairing is not rejected by the desktop agent."""
     if backend == "bluepy":
         print("[INFO] Pairing is not handled by the bluepy backend. Use the "
               "bleak backend (default), or 'bluetoothctl pair <mac>' on Linux.")
         return None
     try:
-        ok = await client.pair()
+        async with _bluez_pairing_agent():
+            ok = await client.pair()
     except NotImplementedError:
         print("[INFO] This platform does not handle pairing via bleak "
               "(try 'bluetoothctl' on Linux).")
