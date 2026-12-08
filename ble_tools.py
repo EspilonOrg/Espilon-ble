@@ -1230,7 +1230,11 @@ async def brute_lengths(client, handle, uuid, no_response=False, delay=0.0, max_
 
 async def _probe_read(client, char):
     try:
-        return {"ok": True, "value": bytes(await client.read_gatt_char(char))}
+        return {"ok": True, "value": bytes(await asyncio.wait_for(client.read_gatt_char(char), 12))}
+    except asyncio.TimeoutError:
+        # A read can hang if the stack tries to elevate security (e.g. BlueZ
+        # re-pairing for an authenticated/MITM read) and waits on an agent.
+        return {"ok": False, "code": None, "category": "error", "name": "read timed out"}
     except Exception as e:  # noqa: BLE001 — we classify the error, we don't swallow it
         return {"ok": False, **classify_att(e, "read")}
 
@@ -1306,14 +1310,37 @@ def _resolve_audit_chars(client, handles, uuids, as_json):
     return chars
 
 
-async def _audit_pass(client, chars, probe_write, write_payload, show_values):
-    """One probing pass over already-resolved characteristics. Returns (rows, records)."""
+async def _reconnect(client, attempts=2):
+    """Best-effort reconnect of a BleakClient after a mid-audit drop — e.g. the
+    device closes the link when a security-gated characteristic is read without
+    pairing. Bounded (≤ ~8s per try) so a protected-characteristic sweep stays
+    responsive. Returns True once reconnected (services re-discovered)."""
+    for _ in range(attempts):
+        if getattr(client, "is_connected", False):
+            return True
+        with contextlib.suppress(Exception):
+            await asyncio.wait_for(client.connect(), timeout=8)
+            if client.is_connected:
+                return True
+        await asyncio.sleep(0.5)  # let the device re-advertise before retrying
+    return getattr(client, "is_connected", False)
+
+
+async def _audit_pass(client, chars, probe_write, write_payload, show_values,
+                      reconnect_on_drop=False):
+    """One probing pass over already-resolved characteristics. Returns (rows, records).
+    With reconnect_on_drop, a mid-pass disconnect (common when reading an
+    encryption/authentication-gated characteristic without pairing) is recovered:
+    the characteristic is still recorded (as protected), the tool reconnects,
+    re-resolves the remaining characteristics with fresh objects and continues."""
     rows, records = [], []
-    for char in chars:
+    i = 0
+    while i < len(chars):
+        char = chars[i]
         props = set(char.properties)
         r = await _probe_read(client, char)
         w = None
-        if probe_write:
+        if probe_write and client.is_connected:
             payload = write_payload
             if payload is None and r["ok"] and r.get("value"):
                 payload = r["value"]  # rewrites the read value: the least destructive
@@ -1321,10 +1348,6 @@ async def _audit_pass(client, chars, probe_write, write_payload, show_values):
                 w = {"skipped": "not tested (write-only: --probe-data)"}
             else:
                 w = await _probe_write(client, char, payload)
-
-        if not client.is_connected:
-            print(f"[ERROR] connection lost during the audit of 0x{char.handle:04x}.")
-            break
 
         sev, verdict = _audit_verdict(props, r, w if w and "skipped" not in w else None)
         announced = " ".join(PROP_ABBR[p] for p in PROP_ABBR if p in props) or "-"
@@ -1338,6 +1361,20 @@ async def _audit_pass(client, chars, probe_write, write_payload, show_values):
         if w is not None:
             rec["write"] = _json_probe(w, show_values)
         records.append(rec)
+
+        if not client.is_connected:
+            if reconnect_on_drop and await _reconnect(client):
+                print(f"[INFO] link dropped at 0x{char.handle:04x} (likely security-gated); "
+                      "reconnected, continuing.", file=sys.stderr)
+                # Re-resolve the remaining characteristics: after a reconnect the
+                # old char objects point at a stale service collection.
+                fresh = {c.handle: c for svc in client.services for c in svc.characteristics}
+                chars = chars[:i + 1] + [fresh.get(c.handle, c) for c in chars[i + 1:]]
+            else:
+                print(f"[ERROR] connection lost during the audit of 0x{char.handle:04x}.",
+                      file=sys.stderr)
+                break
+        i += 1
     return rows, records
 
 
@@ -1688,7 +1725,8 @@ async def _audit_connected(client, args, levels):
         else:
             if not as_json:
                 print("── audit before pairing ──")
-            rows_b, recs_b = await _audit_pass(client, chars, False, None, args.values)
+            rows_b, recs_b = await _audit_pass(client, chars, False, None, args.values,
+                                               reconnect_on_drop=True)
             if not as_json:
                 _print_audit_table(rows_b, recs_b, False, final_note=False)
                 print("\n── pairing ──")
@@ -1703,12 +1741,25 @@ async def _audit_connected(client, args, levels):
                 for ln in _smp_summary(smp):
                     print(f"  {ln}")
             pair_result = {}
-            if not client.is_connected:
-                print("[INFO] Connection lost during pairing: re-audit impossible.")
+            # Reconnect fresh after pairing: on BlueZ the encrypted link is
+            # (re)established on the NEXT connection from the stored bond — that is
+            # what makes the previously-protected characteristics readable. Reusing
+            # the pairing connection often stays unencrypted (empty diff).
+            with contextlib.suppress(Exception):
+                await client.disconnect()
+            reconnected = await _reconnect(client)
+            if not reconnected:
+                print("[INFO] Could not reconnect after pairing: re-audit impossible.",
+                      file=sys.stderr if as_json else sys.stdout)
             else:
+                # Re-resolve: after a reconnect the services are a fresh collection.
+                chars_after = _resolve_audit_chars(client, args.handles, args.uuid, as_json)
                 if not as_json:
                     print("\n── audit after pairing ──")
-                rows_a, recs_a = await _audit_pass(client, chars, False, None, args.values)
+                # On the bonded link, reads trigger on-demand encryption; a still-MITM
+                # characteristic errors (or times out via _probe_read) without hanging.
+                rows_a, recs_a = await _audit_pass(client, chars_after, False, None, args.values,
+                                                   reconnect_on_drop=True)
                 if as_json:
                     opened = [r["handle"] for r in _pair_opened(recs_b, recs_a)]
                     pair_result = {"before": recs_b, "after": recs_a, "unblocked": opened}
@@ -1870,8 +1921,10 @@ async def pair(client, backend="bleak", suggest_reaudit=True):
               " Re-run 'audit <mac>' to compare what becomes accessible."
               if suggest_reaudit else ""))
     else:
-        print("[INFO] Pairing not confirmed by the system "
-              "(maybe already paired, or refused by the device).")
+        print("[INFO] bleak did not report a fresh confirmation — on BlueZ the bond "
+              "is often still created. Verify with 'info <mac>' / 'read': a protected "
+              "characteristic becomes readable once bonded (disconnect first so the "
+              "device re-advertises).")
     return bool(ok)
 
 
