@@ -1,9 +1,9 @@
-"""bluepy backend (Linux only) for ble_tools.py.
+"""bluepy backend (Linux only) for espilon_ble.py.
 
 bluepy is synchronous and drives a `bluepy-helper` process that is not
 thread-safe. All of its functions are therefore called from a SINGLE
 dedicated thread, and this module exposes the small part of the bleak API
-that ble_tools.py uses (BleakClient, services, characteristics, descriptors).
+that espilon_ble.py uses (BleakClient, services, characteristics, descriptors).
 The tool's commands thus work unchanged with either backend.
 
 Useful differences compared to bleak:
@@ -322,7 +322,7 @@ def _uuid_list(raw, size):
 
 
 def parse_scan_entry(e):
-    """bluepy ScanEntry -> dict in the same format as for bleak (see ble_tools.scan_ble)."""
+    """bluepy ScanEntry -> dict in the same format as for bleak (see espilon_ble.scan_ble)."""
     data = {tag: bytes(v) for tag, v in getattr(e, "scanData", {}).items()}
     name = None
     for tag in (0x09, 0x08):

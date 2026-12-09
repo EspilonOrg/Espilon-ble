@@ -159,7 +159,7 @@ To be **orchestrated**, not reimplemented:
    (0x2801) and include declarations (0x2802), plus characteristic declarations
    (0x2803). Verified on the BLE CTF: a secondary service (0xFE00/0xFE01) added
    via a second GATT app is **invisible to a classic `info`** (bleak) yet listed
-   and decoded by `sudo python3 ble_tools.py audit sweep <mac>`.
+   and decoded by `sudo python3 espilon_ble.py audit sweep <mac>`.
 8. ✅ **Privacy / RPA over time** (done) — `recon --watch <s>` observes every
    advertisement, classifies each device's address type, correlates rotating
    MACs by payload fingerprint and flags a device whose MAC rotates but whose

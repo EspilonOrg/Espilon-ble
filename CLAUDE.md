@@ -1,4 +1,4 @@
-# CLAUDE.md — ble_tools
+# CLAUDE.md — espilon-ble
 
 Outil de pentest BLE en ligne de commande (backend `bleak` par défaut, `bluepy` en option sous Linux) + interface web locale (`ble_web.py`). Code et doc en **anglais** ; l'interface web est bilingue FR/EN (i18n).
 

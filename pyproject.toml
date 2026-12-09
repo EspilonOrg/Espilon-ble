@@ -3,7 +3,7 @@ requires = ["setuptools>=61"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "ble-tools"
+name = "espilon-ble"
 version = "0.1.0"
 description = "Command-line BLE pentest tools: recon, info, read/write, listen, brute, audit, pair. bleak backend (default), bluepy optional on Linux."
 readme = "README.md"
@@ -44,8 +44,8 @@ Repository = "https://github.com/LighTend3r/ble_tool"
 Issues = "https://github.com/LighTend3r/ble_tool/issues"
 
 [project.scripts]
-ble-tools = "ble_tools:cli"
+espilon-ble = "espilon_ble:cli"
 
 [tool.setuptools]
 # Flat-module project (no package): we list the files to install.
-py-modules = ["ble_tools", "bluepy_backend", "ble_web"]
+py-modules = ["espilon_ble", "bluepy_backend", "ble_web"]

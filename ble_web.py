@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Local web interface for ble_tools.
+"""Local web interface for espilon_ble.
 
 A small aiohttp server (on 127.0.0.1 by default) that drives the same bleak
-engine as ble_tools.py: scan, connect, explore GATT, read/write (hex or ascii),
+engine as espilon_ble.py: scan, connect, explore GATT, read/write (hex or ascii),
 and subscribe to notifications -- including "subscribe to EVERYTHING" (force,
 ignoring the advertised properties: a pentest reflex, since flags can lie).
 Notifications arrive in real time over an SSE stream.
@@ -23,10 +23,10 @@ from pathlib import Path
 
 from aiohttp import web
 
-# ble_tools handles adding the --user site under sudo (for bluepy) THEN imports
+# espilon_ble handles adding the --user site under sudo (for bluepy) THEN imports
 # bleak; we import it first and reuse its BleakClient, so that --backend bluepy
 # (which requires sudo) does not break the import of a --user-installed bleak.
-import ble_tools as bt
+import espilon_ble as bt
 BleakClient = bt.BleakClient
 
 HERE = Path(__file__).resolve().parent
@@ -415,7 +415,7 @@ def build_app(iface="0", backend="bleak"):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Local web interface for ble_tools")
+    ap = argparse.ArgumentParser(description="Local web interface for espilon_ble")
     ap.add_argument("--host", default="127.0.0.1", help="Listen address (default: 127.0.0.1)")
     ap.add_argument("--port", type=int, default=8765, help="Port (default: 8765)")
     ap.add_argument("--iface", default="0", help="HCI interface (Linux; default: 0)")

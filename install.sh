@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# install.sh — installer / checker for ble_tools on Linux.
+# install.sh — installer / checker for espilon_ble on Linux.
 #
 # Checks the prerequisites (Python, BlueZ, service, adapter, permissions),
 # explains what is missing and how to install it, then asks for confirmation
@@ -119,7 +119,7 @@ offer_pkg() {
 }
 
 # ============================== CHECKS ========================================
-echo "${C_H}ble_tools installer (Linux)${C_0}"
+echo "${C_H}espilon_ble installer (Linux)${C_0}"
 [ "$DRY_RUN" -eq 1 ] && echo "${C_DIM}--dry-run mode: no changes will be made.${C_0}"
 
 head "System"
@@ -264,8 +264,8 @@ if [ "$DRY_RUN" -eq 1 ]; then
     echo "  Check only (--dry-run). Rerun without --dry-run to install."
 else
     echo "  Run the tool:"
-    echo "    ${C_DIM}$VENV_DIR/bin/python ble_tools.py recon${C_0}"
+    echo "    ${C_DIM}$VENV_DIR/bin/python espilon_ble.py recon${C_0}"
     echo "  or by activating the venv:"
     echo "    ${C_DIM}source $VENV_DIR/bin/activate${C_0}"
-    echo "    ${C_DIM}python ble_tools.py -h${C_0}"
+    echo "    ${C_DIM}python espilon_ble.py -h${C_0}"
 fi

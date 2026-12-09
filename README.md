@@ -1,4 +1,4 @@
-# ble_tools.py
+# espilon-ble
 
 A small command-line tool for exploring and manipulating Bluetooth Low Energy
 (BLE) devices. By default it relies on
@@ -12,7 +12,7 @@ It was written for this repository's BLE CTF, but works with any BLE device.
 
 > ## ⚠️ Legal and responsible use
 >
-> `ble_tools.py` is a **security testing** tool. Some commands
+> `espilon_ble.py` is a **security testing** tool. Some commands
 > (`write`, `brute`, `audit`, `pair`) actively modify a device's state
 > or attempt to force access to it.
 >
@@ -81,36 +81,36 @@ installs bleak into it.
 Then:
 
 ```
-.venv/bin/python ble_tools.py recon
-# or: source .venv/bin/activate ; python ble_tools.py -h
+.venv/bin/python espilon_ble.py recon
+# or: source .venv/bin/activate ; python espilon_ble.py -h
 ```
 
 With the **bleak** backend (default), scanning, connecting and pairing work
 **without root**.
 
-When in doubt, `ble_tools.py doctor` checks the environment (Python,
+When in doubt, `espilon_ble.py doctor` checks the environment (Python,
 backends, BlueZ, service, adapter) without connecting to anything.
 
 ### Global installation with pipx
 
-To have a `ble-tools` command available everywhere (outside the venv):
+To have a `espilon-ble` command available everywhere (outside the venv):
 
 ```
-pipx install .            # global "ble-tools" command
+pipx install .            # global "espilon-ble" command
 pipx install '.[bluepy]'  # + bluepy backend (Linux, C compilation required)
-ble-tools doctor
+espilon-ble doctor
 ```
 
 ### Windows / macOS (or manual install)
 
 ```
 pip install bleak tabulate
-python ble_tools.py <command> ...
+python espilon_ble.py <command> ...
 ```
 
 On Windows, you need an enabled Bluetooth 4.0+ adapter; no particular driver
 is required. (On Linux / macOS manually:
-`python3 ble_tools.py ...`.)
+`python3 espilon_ble.py ...`.)
 
 ### bluepy backend (Linux, optional, low-level)
 
@@ -187,8 +187,8 @@ Deciding quickly:
 Built-in help:
 
 ```
-python ble_tools.py -h
-python ble_tools.py write -h
+python espilon_ble.py -h
+python espilon_ble.py write -h
 ```
 
 ---
@@ -198,7 +198,7 @@ python ble_tools.py write -h
 They go **before** the command:
 
 ```
-python ble_tools.py --no-cache info AC:EB:E6:DA:26:8A
+python espilon_ble.py --no-cache info AC:EB:E6:DA:26:8A
 ```
 
 | Option | Description |
@@ -223,10 +223,10 @@ python ble_tools.py --no-cache info AC:EB:E6:DA:26:8A
 | Privileges | none | `sudo` for `recon` (scan); connecting works without |
 
 ```
-python3 ble_tools.py read AC:EB:E6:DA:26:8A 0x29
-sudo python3 ble_tools.py --backend bluepy recon
-python3 ble_tools.py --backend bluepy --mtu 100 info AC:EB:E6:DA:26:8A
-python3 ble_tools.py --backend bluepy shell AC:EB:E6:DA:26:8A
+python3 espilon_ble.py read AC:EB:E6:DA:26:8A 0x29
+sudo python3 espilon_ble.py --backend bluepy recon
+python3 espilon_ble.py --backend bluepy --mtu 100 info AC:EB:E6:DA:26:8A
+python3 espilon_ble.py --backend bluepy shell AC:EB:E6:DA:26:8A
 ```
 
 All commands (`recon`, `info`, `read`, `write`, `listen`, `brute`,
@@ -249,8 +249,8 @@ Without an address: lists every device seen during the scan, sorted by signal
 (RSSI) in descending order.
 
 ```
-python ble_tools.py recon
-python ble_tools.py recon -t 5 -u --full
+python espilon_ble.py recon
+python espilon_ble.py recon -t 5 -u --full
 ```
 
 | Option | Description |
@@ -274,7 +274,7 @@ shows the experimental-mode state.)*
 With an address: details the advertising packets of that device.
 
 ```
-python ble_tools.py recon AC:EB:E6:DA:26:8A
+python espilon_ble.py recon AC:EB:E6:DA:26:8A
 ```
 
 ```
@@ -332,7 +332,7 @@ not a deduplicated snapshot) to audit a device's **address privacy** — a real
 BLE tracking concern:
 
 ```
-python3 ble_tools.py recon --active --watch 60
+python3 espilon_ble.py recon --active --watch 60
 ```
 
 Each observed device is classified by **address type** (public / random
@@ -372,9 +372,9 @@ Connects, enumerates the entire GATT server and reads every readable
 characteristic.
 
 ```
-python ble_tools.py info AC:EB:E6:DA:26:8A
-python ble_tools.py info AC:EB:E6:DA:26:8A -c --desc
-python ble_tools.py info AC:EB:E6:DA:26:8A --pair   # pair first → link-encrypted chars become readable
+python espilon_ble.py info AC:EB:E6:DA:26:8A
+python espilon_ble.py info AC:EB:E6:DA:26:8A -c --desc
+python espilon_ble.py info AC:EB:E6:DA:26:8A --pair   # pair first → link-encrypted chars become readable
 ```
 
 | Option | Description |
@@ -447,13 +447,13 @@ or disables a characteristic's notifications (`0100`) and indications (`0200`).
 ### read: read a value
 
 ```
-python ble_tools.py read AC:EB:E6:DA:26:8A 0x29
-python ble_tools.py read AC:EB:E6:DA:26:8A --hex 29
-python ble_tools.py read AC:EB:E6:DA:26:8A --uuid 0000ff01-0000-1000-8000-00805f9b34fb
-python ble_tools.py read AC:EB:E6:DA:26:8A 0x29 -n 1000
-python ble_tools.py read AC:EB:E6:DA:26:8A 0x3b --raw      # raw ATT read: value only
-python ble_tools.py read AC:EB:E6:DA:26:8A 0x3b --raw -v   # + decoding (declaration, CCCD...)
-python ble_tools.py read AC:EB:E6:DA:26:8A --uuid 0000ff21-0000-1000-8000-00805f9b34fb --pair  # pair → read → unpair
+python espilon_ble.py read AC:EB:E6:DA:26:8A 0x29
+python espilon_ble.py read AC:EB:E6:DA:26:8A --hex 29
+python espilon_ble.py read AC:EB:E6:DA:26:8A --uuid 0000ff01-0000-1000-8000-00805f9b34fb
+python espilon_ble.py read AC:EB:E6:DA:26:8A 0x29 -n 1000
+python espilon_ble.py read AC:EB:E6:DA:26:8A 0x3b --raw      # raw ATT read: value only
+python espilon_ble.py read AC:EB:E6:DA:26:8A 0x3b --raw -v   # + decoding (declaration, CCCD...)
+python espilon_ble.py read AC:EB:E6:DA:26:8A --uuid 0000ff21-0000-1000-8000-00805f9b34fb --pair  # pair → read → unpair
 ```
 
 The handle can be the bleak one or the gatttool one, or a descriptor's
@@ -472,14 +472,14 @@ other via the GATT rule (**the value always follows the declaration**,
 By default, `--raw` reads just the value - a hidden handle, for example:
 
 ```
-$ python ble_tools.py read AC:EB:E6:DA:26:8A 0x3b --raw
+$ python espilon_ble.py read AC:EB:E6:DA:26:8A 0x3b --raw
 0x003b : 0a 3c 00 0a ff   →   LE ...
 ```
 
 With `-v`, a **declaration** is decoded and its value followed:
 
 ```
-$ python ble_tools.py read AC:EB:E6:DA:26:8A 0x3b --raw -v
+$ python espilon_ble.py read AC:EB:E6:DA:26:8A 0x3b --raw -v
 0x003b : 0a 3c 00 0a ff   →   LE ...
   └─ declaration 0x2803: characteristic 0xff0a, props R/W, value at 0x003c.
   → read of the value at 0x003c:
@@ -490,7 +490,7 @@ And a **CCCD** is recognized and attached to its characteristic (otherwise, a
 raw read only shows `00 00`, without saying it is a CCCD):
 
 ```
-$ python ble_tools.py read AC:EB:E6:DA:26:8A 0x46 --raw -v
+$ python espilon_ble.py read AC:EB:E6:DA:26:8A 0x46 --raw -v
 0x0046 : 00 00   →   LE 0 · BE 0
   └─ CCCD (0x2902) of characteristic 0xff0e (@0x0044).
      value = disabled (off) (01 00 = notify, 02 00 = indicate, 03 00 = both, 00 00 = off).
@@ -513,9 +513,9 @@ Relaunching the tool 1000 times would cost 1000 connections (20 to 50 minutes).
 ### write: write a value
 
 ```
-python ble_tools.py write AC:EB:E6:DA:26:8A --hex 2b -d "some text"
-python ble_tools.py write AC:EB:E6:DA:26:8A --hex 35 -d 07 --hex-data
-python ble_tools.py write AC:EB:E6:DA:26:8A --hex 3f -d test --listen -t 10
+python espilon_ble.py write AC:EB:E6:DA:26:8A --hex 2b -d "some text"
+python espilon_ble.py write AC:EB:E6:DA:26:8A --hex 35 -d 07 --hex-data
+python espilon_ble.py write AC:EB:E6:DA:26:8A --hex 3f -d test --listen -t 10
 ```
 
 | Option | Description |
@@ -544,9 +544,9 @@ the tool detects it and uses a descriptor write.
 ### listen: listen for notifications
 
 ```
-python ble_tools.py listen AC:EB:E6:DA:26:8A 0x3f
-python ble_tools.py listen AC:EB:E6:DA:26:8A 0x3f 0x47 0x44 -t 30   # several at once
-python ble_tools.py listen AC:EB:E6:DA:26:8A --uuid 0000ff0c-0000-1000-8000-00805f9b34fb
+python espilon_ble.py listen AC:EB:E6:DA:26:8A 0x3f
+python espilon_ble.py listen AC:EB:E6:DA:26:8A 0x3f 0x47 0x44 -t 30   # several at once
+python espilon_ble.py listen AC:EB:E6:DA:26:8A --uuid 0000ff0c-0000-1000-8000-00805f9b34fb
 ```
 
 Subscribes to the notifications or indications of **one or several**
@@ -576,11 +576,11 @@ goes back up to its characteristic.
 ### brute: try a range of values
 
 ```
-python ble_tools.py brute AC:EB:E6:DA:26:8A 0x2a
-python ble_tools.py brute AC:EB:E6:DA:26:8A 0x2a -q
-python ble_tools.py brute AC:EB:E6:DA:26:8A 0x2a -b 2 -r 0-65535 -q
-python ble_tools.py brute AC:EB:E6:DA:26:8A 0x2a -w words.txt --check 0x29
-python ble_tools.py brute AC:EB:E6:DA:26:8A 0x2a --match "^OK" --stop
+python espilon_ble.py brute AC:EB:E6:DA:26:8A 0x2a
+python espilon_ble.py brute AC:EB:E6:DA:26:8A 0x2a -q
+python espilon_ble.py brute AC:EB:E6:DA:26:8A 0x2a -b 2 -r 0-65535 -q
+python espilon_ble.py brute AC:EB:E6:DA:26:8A 0x2a -w words.txt --check 0x29
+python espilon_ble.py brute AC:EB:E6:DA:26:8A 0x2a --match "^OK" --stop
 ```
 
 Opens **a single connection**, then **tries every value**: for
@@ -638,8 +638,8 @@ to *long-write*), `= MTU`, `512` (max size of a BLE attribute) and `513`
 disconnection** of the device - a telltale sign of a buffer overflow.
 
 ```
-python ble_tools.py brute AC:EB:E6:DA:26:8A 0x2b --lengths
-python ble_tools.py brute AC:EB:E6:DA:26:8A 0x2b --lengths --max-len 60   (without the overflow)
+python espilon_ble.py brute AC:EB:E6:DA:26:8A 0x2b --lengths
+python espilon_ble.py brute AC:EB:E6:DA:26:8A 0x2b --lengths --max-len 60   (without the overflow)
 ```
 
 ```
@@ -673,18 +673,18 @@ from least to most visible to the target. Each level is **independent** -
 **compose** them with a comma (canonical order respected) or `all`.
 
 ```
-python ble_tools.py audit passive AC:EB:E6:DA:26:8A      (listen to advertising - no packet transmitted)
-python ble_tools.py audit active AC:EB:E6:DA:26:8A       (active SCAN_REQ scan - no connection)
-python ble_tools.py audit gatt AC:EB:E6:DA:26:8A        (connection + reading of the characteristics)
-python ble_tools.py audit gatt AC:EB:E6:DA:26:8A --descriptors   (+ descriptors: CCCD, user desc, presentation format...)
-python ble_tools.py audit descriptors AC:EB:E6:DA:26:8A   (descriptors as a level: read + decode + verdict)
-python ble_tools.py audit gatt AC:EB:E6:DA:26:8A 0x29 0x2b   (only these handles)
-python ble_tools.py audit pairing AC:EB:E6:DA:26:8A   (audit → SMP pairing → re-audit)
-sudo python ble_tools.py audit pairing AC:EB:E6:DA:26:8A --smp   (+ SMP capture via btmon: method, SC/Legacy, key size; btmon requires root)
-python ble_tools.py audit write AC:EB:E6:DA:26:8A 0x2b --probe-data test   (write probe, handles required)
-python ble_tools.py audit passive,gatt AC:EB:E6:DA:26:8A (several levels at once)
-python ble_tools.py audit all AC:EB:E6:DA:26:8A        (passive + active + gatt + pairing; write stays explicit)
-python ble_tools.py audit gatt AC:EB:E6:DA:26:8A --json > report.json
+python espilon_ble.py audit passive AC:EB:E6:DA:26:8A      (listen to advertising - no packet transmitted)
+python espilon_ble.py audit active AC:EB:E6:DA:26:8A       (active SCAN_REQ scan - no connection)
+python espilon_ble.py audit gatt AC:EB:E6:DA:26:8A        (connection + reading of the characteristics)
+python espilon_ble.py audit gatt AC:EB:E6:DA:26:8A --descriptors   (+ descriptors: CCCD, user desc, presentation format...)
+python espilon_ble.py audit descriptors AC:EB:E6:DA:26:8A   (descriptors as a level: read + decode + verdict)
+python espilon_ble.py audit gatt AC:EB:E6:DA:26:8A 0x29 0x2b   (only these handles)
+python espilon_ble.py audit pairing AC:EB:E6:DA:26:8A   (audit → SMP pairing → re-audit)
+sudo python espilon_ble.py audit pairing AC:EB:E6:DA:26:8A --smp   (+ SMP capture via btmon: method, SC/Legacy, key size; btmon requires root)
+python espilon_ble.py audit write AC:EB:E6:DA:26:8A 0x2b --probe-data test   (write probe, handles required)
+python espilon_ble.py audit passive,gatt AC:EB:E6:DA:26:8A (several levels at once)
+python espilon_ble.py audit all AC:EB:E6:DA:26:8A        (passive + active + gatt + pairing; write stays explicit)
+python espilon_ble.py audit gatt AC:EB:E6:DA:26:8A --json > report.json
 ```
 
 | Level | Intrusiveness | What it does |
@@ -775,7 +775,7 @@ SMP PDUs:
 ```
 
 `btmon` opens the kernel *monitor* socket and requires **root**: **run the whole
-command with `sudo`** (`sudo python3 ble_tools.py audit pairing <mac> --smp`),
+command with `sudo`** (`sudo python3 espilon_ble.py audit pairing <mac> --smp`),
 on **Linux**. If `bleak` is installed with `--user` (`~/.local`), no
 worries: the tool automatically adds your site-packages to the path when it
 runs under sudo (via `SUDO_USER`), so `bleak` is still found. If btmon is missing
@@ -791,11 +791,11 @@ to observe the pairing of *other* devices, not your own. The address type
 ### pair / unpair: pairing
 
 ```
-python ble_tools.py info AC:EB:E6:DA:26:8A                       (locked: protected chars show [Error])
-python ble_tools.py info AC:EB:E6:DA:26:8A --pair                (pair → read → unpair: what opens up)
-python ble_tools.py read AC:EB:E6:DA:26:8A --uuid <uuid> --pair  (one protected value, reliably)
-python ble_tools.py pair   AC:EB:E6:DA:26:8A                     (create a lasting bond)
-python ble_tools.py unpair AC:EB:E6:DA:26:8A                     (remove the bond)
+python espilon_ble.py info AC:EB:E6:DA:26:8A                       (locked: protected chars show [Error])
+python espilon_ble.py info AC:EB:E6:DA:26:8A --pair                (pair → read → unpair: what opens up)
+python espilon_ble.py read AC:EB:E6:DA:26:8A --uuid <uuid> --pair  (one protected value, reliably)
+python espilon_ble.py pair   AC:EB:E6:DA:26:8A                     (create a lasting bond)
+python espilon_ble.py unpair AC:EB:E6:DA:26:8A                     (remove the bond)
 ```
 
 `pair` launches **SMP** pairing: on success the link becomes encrypted and the
@@ -839,7 +839,7 @@ readable, so this is the recommended one-shot.
 ### shell: interactive session
 
 ```
-python ble_tools.py shell AC:EB:E6:DA:26:8A
+python espilon_ble.py shell AC:EB:E6:DA:26:8A
 ```
 
 Connects **a single time** then displays a prompt where you type the
@@ -875,7 +875,7 @@ Good to know:
 
 - The global options (`--no-cache`, `--connect-timeout`, `--mtu`, `--iface`,
   `--spoof-mac`) go before `shell`, as for the other commands:
-  `python ble_tools.py --no-cache shell AC:EB:E6:DA:26:8A`.
+  `python espilon_ble.py --no-cache shell AC:EB:E6:DA:26:8A`.
 - `listen` and `write --listen` listen for **10 s by default** in the shell
   (instead of "until Ctrl+C"), because Ctrl+C closes the whole session.
   `-t 0` is still possible to listen without a limit.
@@ -897,13 +897,13 @@ verdict) - so no spoiler on a CTF. (Exception: `--pair`, below,
 actually pairs.)
 
 ```
-python ble_tools.py report AC:EB:E6:DA:26:8A                 # Markdown on standard output
-python ble_tools.py report AC:EB:E6:DA:26:8A -o device.md    # write to a file
-python ble_tools.py report AC:EB:E6:DA:26:8A --json -o d.json # JSON format
-python ble_tools.py report AC:EB:E6:DA:26:8A --format html -o d.html  # standalone HTML page
-python ble_tools.py report AC:EB:E6:DA:26:8A --no-scan        # without pre-scan (faster)
-python ble_tools.py report AC:EB:E6:DA:26:8A --json -o base.json  # 1. baseline
-python ble_tools.py report AC:EB:E6:DA:26:8A --diff base.json     # 2. what changed?
+python espilon_ble.py report AC:EB:E6:DA:26:8A                 # Markdown on standard output
+python espilon_ble.py report AC:EB:E6:DA:26:8A -o device.md    # write to a file
+python espilon_ble.py report AC:EB:E6:DA:26:8A --json -o d.json # JSON format
+python espilon_ble.py report AC:EB:E6:DA:26:8A --format html -o d.html  # standalone HTML page
+python espilon_ble.py report AC:EB:E6:DA:26:8A --no-scan        # without pre-scan (faster)
+python espilon_ble.py report AC:EB:E6:DA:26:8A --json -o base.json  # 1. baseline
+python espilon_ble.py report AC:EB:E6:DA:26:8A --diff base.json     # 2. what changed?
 ```
 
 | Option | Role |
@@ -951,8 +951,8 @@ Linux - BlueZ, the `bluetooth` service, detected adapter, `rfkill` block,
 membership of the `bluetooth` group, presence of `btmgmt`.
 
 ```
-python ble_tools.py doctor
-python ble_tools.py --backend bluepy doctor   # also checks for the presence of bluepy
+python espilon_ble.py doctor
+python espilon_ble.py --backend bluepy doctor   # also checks for the presence of bluepy
 ```
 
 Each line is marked `✓` (ok), `!` (point to watch) or `✗`
@@ -995,8 +995,8 @@ Any secondary service or include found is called out in a dedicated summary
 the reliable way to spot a service that a device keeps out of normal discovery.
 
 ```
-python3 ble_tools.py audit sweep AC:EB:E6:DA:26:8A
-python3 ble_tools.py audit sweep AC:EB:E6:DA:26:8A -r 0x0001-0x00ff
+python3 espilon_ble.py audit sweep AC:EB:E6:DA:26:8A
+python3 espilon_ble.py audit sweep AC:EB:E6:DA:26:8A -r 0x0001-0x00ff
 ```
 
 **`--deep` (verify the whole table).** Find Information is itself a discovery
@@ -1007,7 +1007,7 @@ responds but was *not* listed by Find Information as **⚠️⚠️ beyond Find
 Information**. Slower (one read per handle), so scope it with `-r`:
 
 ```
-python3 ble_tools.py audit sweep AC:EB:E6:DA:26:8A --deep -r 0x0001-0x00ff
+python3 espilon_ble.py audit sweep AC:EB:E6:DA:26:8A --deep -r 0x0001-0x00ff
 ```
 
 A security-gated read that drops the link does not abort the sweep: the handle
@@ -1208,7 +1208,7 @@ If the table is cut off, widen the window or use `info -c`.
 
 For a few manual operations, the [`shell`](#shell-interactive-session) mode
 is enough. To chain many of them automatically, a Python script that keeps
-**a single connection** open is better: each call to `ble_tools.py` costs a full
+**a single connection** open is better: each call to `espilon_ble.py` costs a full
 connection (1 to 3 s), whereas an operation within an already-open
 connection takes a few tens of milliseconds.
 

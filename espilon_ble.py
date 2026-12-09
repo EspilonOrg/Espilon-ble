@@ -2,17 +2,17 @@
 """BLE tools: bleak backend (default, Windows/Linux/macOS) or bluepy (Linux, --backend bluepy).
 
 Examples:
-    python ble_tools.py recon
-    python ble_tools.py recon AC:EB:E6:DA:26:8A
-    python ble_tools.py info AC:EB:E6:DA:26:8A
-    python ble_tools.py read AC:EB:E6:DA:26:8A --hex 0x29
-    python ble_tools.py write AC:EB:E6:DA:26:8A --hex 0x2b -d "12345678901234567890"
-    python ble_tools.py write AC:EB:E6:DA:26:8A --hex 0x35 -d 07 --hex-data
-    python ble_tools.py write AC:EB:E6:DA:26:8A --uuid 0000ff0c-0000-1000-8000-00805f9b34fb -d test --listen
-    python ble_tools.py listen AC:EB:E6:DA:26:8A --hex 0x3f
-    python ble_tools.py brute AC:EB:E6:DA:26:8A 0x2a -r 0-255 --match "^OK"
-    python ble_tools.py shell AC:EB:E6:DA:26:8A      (single connection, interactive commands)
-    sudo python3 ble_tools.py --backend bluepy --mtu 100 read AC:EB:E6:DA:26:8A 0x29   (Linux)
+    python espilon_ble.py recon
+    python espilon_ble.py recon AC:EB:E6:DA:26:8A
+    python espilon_ble.py info AC:EB:E6:DA:26:8A
+    python espilon_ble.py read AC:EB:E6:DA:26:8A --hex 0x29
+    python espilon_ble.py write AC:EB:E6:DA:26:8A --hex 0x2b -d "12345678901234567890"
+    python espilon_ble.py write AC:EB:E6:DA:26:8A --hex 0x35 -d 07 --hex-data
+    python espilon_ble.py write AC:EB:E6:DA:26:8A --uuid 0000ff0c-0000-1000-8000-00805f9b34fb -d test --listen
+    python espilon_ble.py listen AC:EB:E6:DA:26:8A --hex 0x3f
+    python espilon_ble.py brute AC:EB:E6:DA:26:8A 0x2a -r 0-255 --match "^OK"
+    python espilon_ble.py shell AC:EB:E6:DA:26:8A      (single connection, interactive commands)
+    sudo python3 espilon_ble.py --backend bluepy --mtu 100 read AC:EB:E6:DA:26:8A 0x29   (Linux)
 
 Handles: a characteristic occupies at least two handles — the *declaration*
 (type 0x2803) then the *value* right after — and the tools don't all display
@@ -1943,7 +1943,7 @@ async def _capture_smp(iface, pair_coro):
         return None
     if hasattr(os, "geteuid") and os.geteuid() != 0:
         print("[INFO] --smp: btmon requires root. Re-run the command with sudo "
-              "(e.g. 'sudo python3 ble_tools.py audit pairing <mac> --smp'). "
+              "(e.g. 'sudo python3 espilon_ble.py audit pairing <mac> --smp'). "
               "Pairing without SMP capture.")
         await pair_coro
         return None
@@ -2028,7 +2028,7 @@ async def _audit_connected(client, args, levels):
         _audit_banner("sweep", as_json)
         if args.backend != "bluepy":
             print("[REFUSED] the 'sweep' level requires the bluepy backend (raw ATT read by "
-                  "handle, impossible via bleak/BlueZ). Re-run: sudo python3 ble_tools.py "
+                  "handle, impossible via bleak/BlueZ). Re-run: sudo python3 espilon_ble.py "
                   "audit sweep <mac>", file=sys.stderr if as_json else sys.stdout)
         else:
             records, empty_count, rng = await _sweep_run(
@@ -2211,7 +2211,7 @@ async def _bluez_pairing_agent():
 
     bus = None
     mgr = None
-    path = "/org/ble_tools/agent"
+    path = "/org/espilon_ble/agent"
     registered = False
     try:
         bus = await MessageBus(bus_type=BusType.SYSTEM).connect()
@@ -2297,7 +2297,7 @@ def _maybe_stale_bond_hint(args, exc):
         print(f"[HINT] The link dropped during connection, and BlueZ still has a bond for "
               f"{mac}. This is usually a STALE bond: the peripheral was reset and cleared "
               f"its keys, so the two sides no longer match. Clear it and retry:\n"
-              f"         python3 ble_tools.py unpair {mac}")
+              f"         python3 espilon_ble.py unpair {mac}")
 
 
 async def _bluez_remove_device(address, iface="0"):
@@ -2492,7 +2492,7 @@ def _report_build(mac, adv, services_data, audit_records, mtu):
     nchar = sum(len(s["characteristics"]) for s in services_data)
     return {
         "generated_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
-        "tool": "ble_tools report",
+        "tool": "espilon_ble report",
         "target": target,
         "gatt": {"services": services_data},
         "audit": audit_records,
@@ -3531,7 +3531,7 @@ def doctor(args):
     def line(mark, msg):
         print(f"  {mark} {msg}")
 
-    print("== ble_tools diagnostic ==")
+    print("== espilon_ble diagnostic ==")
 
     pv = "%d.%d.%d" % sys.version_info[:3]
     if sys.version_info >= (3, 10):
@@ -3778,7 +3778,7 @@ async def main(args):
             if hasattr(os, "geteuid") and os.geteuid() != 0:
                 print("[INFO] 'sweep' goes through bluepy (low-level privileges required): OK if "
                       "bluepy-helper has the setcap (via install.sh); otherwise, on a "
-                      "'Permission Denied' error, re-run 'sudo python3 ble_tools.py audit sweep <mac>'.")
+                      "'Permission Denied' error, re-run 'sudo python3 espilon_ble.py audit sweep <mac>'.")
         for lvl in (l for l in levels if l in _AUDIT_SCAN):
             _audit_banner(lvl, args.json)
             await scan_ble(args.mac, args.timeout, False, False, adapter_kw,
