@@ -251,6 +251,19 @@ class BluepyClient:
     async def read_gatt_descriptor(self, handle):
         return bytearray(await self._run(self._p.readCharacteristic, handle))
 
+    async def find_information(self, start=0x0001, end=0xFFFF):
+        """Find Information (ATT 0x04, bluepy 'desc' command): every attribute's
+        (handle, type UUID) in the range — service declarations (0x2800 primary /
+        0x2801 secondary), include declarations (0x2802), characteristic
+        declarations (0x2803) and descriptors. Unlike primary-service discovery,
+        this returns secondary and included services too. Returns a list of
+        (handle, type_uuid_str) sorted by handle."""
+        def call():
+            return [(d.handle, normalize_uuid(str(d.uuid)))
+                    for d in self._p.getDescriptors(start, end)]
+        recs = await self._run(call)
+        return sorted(recs, key=lambda x: x[0])
+
     async def write_gatt_char(self, char, data, response=None):
         await self._run(self._p.writeCharacteristic, self._char(char).value_handle,
                         bytes(data), bool(response))

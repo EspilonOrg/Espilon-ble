@@ -231,24 +231,65 @@ async def api_sweep(request):
     end = min(0xFFFF, int(body.get("end", 0x00FF)))
     if end - start > 0x600:                     # safety guard (time)
         end = start + 0x600
-    known = set()
-    for svc in st.client.services:
-        for ch in svc.characteristics:
-            known.update({ch.handle, ch.handle + 1, *(d.handle for d in ch.descriptors)})
-    out = []
+    known = bt._known_handles(st.client)        # handle -> discovery label
+
+    # Find Information (if the backend offers it) -> every handle's attribute TYPE,
+    # so secondary (0x2801) / include (0x2802) declarations can be decoded.
+    typed = None
+    finder = getattr(st.client, "find_information", None)
+    if finder is not None:
+        try:
+            typed = [t for t in await finder(start, end) if start <= t[0] <= end]
+        except Exception:  # noqa: BLE001
+            typed = None
+
+    def record(h, type_uuid, data, state, detail):
+        short = bt._desc_short(type_uuid) if type_uuid else None
+        rec = {"handle": h, "state": state, "detail": detail,
+               "type": type_uuid, "type_label": bt.uuid_label(type_uuid) if type_uuid else "",
+               "decoded": bt._sweep_decode(short, data),
+               "hidden": h not in known, "known": known.get(h)}
+        if data is not None:
+            rec["hex"], rec["ascii"] = data.hex(), _ascii(data)
+        return rec
+
+    out, reconnects = [], 0
+
+    async def dropped_stop():      # a gated read dropped the link: reconnect & carry on
+        nonlocal reconnects
+        reconnects += 1
+        return reconnects > 12 or not await bt._reconnect(st.client)
+
     async with st.lock:
-        for h in range(start, end + 1):
-            try:
-                data = bytes(await st.client.read_gatt_descriptor(h))
-                out.append({"handle": h, "state": "readable", "detail": f"{len(data)} B",
-                            "hex": data.hex(), "ascii": _ascii(data), "hidden": h not in known})
-            except Exception as e:  # noqa: BLE001
-                state, detail = bt._sweep_classify(e)
-                if state != "empty":
-                    out.append({"handle": h, "state": state, "detail": detail,
-                                "hidden": h not in known})
-            if not st.client.is_connected:
-                break
+        if typed is not None:
+            for h, type_uuid in typed:
+                try:
+                    data = bytes(await st.client.read_gatt_descriptor(h))
+                    state, detail = "readable", f"{len(data)} B"
+                except Exception as e:  # noqa: BLE001
+                    data, (state, detail) = None, bt._sweep_classify(e)
+                    if state == "empty":    # Find Information proved it exists
+                        state, detail = "exists", (detail or "read refused")
+                if not st.client.is_connected:
+                    state, detail = "protected", "link dropped on read (encryption/MITM/auth likely)"
+                out.append(record(h, type_uuid, None if data is None else data, state, detail))
+                if not st.client.is_connected and await dropped_stop():
+                    break
+        else:
+            for h in range(start, end + 1):
+                try:
+                    data = bytes(await st.client.read_gatt_descriptor(h))
+                    out.append(record(h, None, data, "readable", f"{len(data)} B"))
+                except Exception as e:  # noqa: BLE001
+                    if not st.client.is_connected:
+                        out.append(record(h, None, None, "protected",
+                                           "link dropped on read (encryption/MITM/auth likely)"))
+                        if await dropped_stop():
+                            break
+                        continue
+                    state, detail = bt._sweep_classify(e)
+                    if state != "empty":
+                        out.append(record(h, None, None, state, detail))
     return web.json_response({"ok": True, "results": out, "range": [start, end]})
 
 

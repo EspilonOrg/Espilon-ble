@@ -34,7 +34,7 @@ Priorities: **P1** core of the audit · **P2** convenience/depth · **P3** advan
 |---|---|---|
 | Services + characteristics + properties | ✅ | `info` |
 | **Descriptors** (CCCD, user desc, presentation format…) | 🟡 | full descriptor enumeration |
-| **Included** / secondary services | ⬜ P2 | full GATT traversal |
+| **Included** / secondary services | ✅ | `audit sweep` (Find Information → decodes 0x2801 secondary & 0x2802 include declarations that primary-service discovery hides) |
 | **Naming of known UUIDs** (assigned numbers) | ✅ | `uuid_label` (SIG assigned numbers via bleak + `SHORT_NAMES`) |
 | Full GATT dump in JSON (baseline) | 🟡 | `info --json` + desc |
 
@@ -153,8 +153,14 @@ To be **orchestrated**, not reimplemented:
    reads & decodes each descriptor with a per-descriptor security verdict, plus a
    CCCD write probe ("subscribe without pairing?") under the `write` level.
    **→ No ⬜ or 🟡 P1 items remain.**
-7. **P2 — next**: multi-`listen` (several handles), `brute` length boundaries,
-   `report --format html`, `report --pair`, included/secondary services.
+7. ✅ **Included / secondary services** (done) — `audit sweep` now runs Find
+   Information (bluepy) to learn every handle's attribute **type**, then decodes
+   the declarations primary-service discovery hides: secondary services
+   (0x2801) and include declarations (0x2802), plus characteristic declarations
+   (0x2803). Verified on the BLE CTF: a secondary service (0xFE00/0xFE01) added
+   via a second GATT app is **invisible to a classic `info`** (bleak) yet listed
+   and decoded by `sudo python3 ble_tools.py audit sweep <mac>`.
+8. **P2 — next**: multi-`listen` (several handles).
 
 > Platform note: the SMP capture (#4) needs **Linux + sudo** (btmon). The
 > advertising decode and address classification work on all platforms, though

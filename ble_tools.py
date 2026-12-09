@@ -201,6 +201,49 @@ def _decode_char_declaration(data: bytes):
     return props, vhandle, uuid, _props_from_byte(props)
 
 
+def _decode_uuid_le(ub: bytes):
+    """UUID from its little-endian on-the-wire bytes (2, 4 or 16), or None."""
+    ub = bytes(ub)
+    if len(ub) == 2:
+        return f"0x{int.from_bytes(ub, 'little'):04x}"
+    if len(ub) == 4:
+        return f"0x{int.from_bytes(ub, 'little'):08x}"
+    if len(ub) == 16:
+        b = ub[::-1]
+        return (f"{b[0:4].hex()}-{b[4:6].hex()}-{b[6:8].hex()}-"
+                f"{b[8:10].hex()}-{b[10:16].hex()}")
+    return None
+
+
+def decode_service_declaration(data: bytes):
+    """Service declaration value (primary 0x2800 / secondary 0x2801): the value
+    IS the service UUID (16/32/128 bits, little-endian). Returns the UUID str."""
+    return _decode_uuid_le(data)
+
+
+def decode_include_declaration(data: bytes):
+    """Include declaration value (0x2802): included-service handle range
+    (start + end, 2 bytes each, little-endian) + optional 16-bit service UUID.
+    Returns (start_handle, end_handle, uuid_str|None), or None if malformed."""
+    data = bytes(data)
+    if len(data) not in (4, 6):
+        return None
+    start = int.from_bytes(data[0:2], "little")
+    end = int.from_bytes(data[2:4], "little")
+    uuid = f"0x{int.from_bytes(data[4:6], 'little'):04x}" if len(data) == 6 else None
+    return start, end, uuid
+
+
+def _full_uuid(u):
+    """'0xfe00' / 'fe00' / '0x0000fe00' -> full 128-bit SIG UUID; 128-bit passes through."""
+    s = str(u).lower().removeprefix("0x")
+    if len(s) == 4:
+        s = "0000" + s
+    if len(s) == 8:
+        s = s + SIG_BASE
+    return s
+
+
 def decode_ble_flags(flag_value):
     """Decodes the Flags field (AD type 0x01) of a BLE advertisement."""
     if isinstance(flag_value, str):
@@ -1611,7 +1654,7 @@ _AUDIT_BANNERS = {
     "active": "🟡 ACTIVE — active scan (SCAN_REQ emitted, no connection)",
     "gatt": "⚡ GATT — connection + reading the characteristics (visible to the device)",
     "descriptors": "🔎 DESCRIPTORS — read & decode descriptors (CCCD, user desc, ...) with a verdict",
-    "sweep": "🔍 SWEEP — raw ATT sweep by handle: reveals hidden attributes (bluepy)",
+    "sweep": "🔍 SWEEP — raw ATT sweep + Find Information: reveals hidden attributes, incl. secondary (0x2801) & included (0x2802) services (bluepy)",
     "pairing": "🔐 PAIRING — SMP pairing then re-audit (what the encrypted link unlocks)",
     "write": "✍️  WRITE — scoped write probe (modifies the device)",
 }
@@ -2725,8 +2768,13 @@ def _known_handles(client):
 
 def _sweep_classify(exc):
     """Read error of a handle -> (state, detail). 'empty' = no attribute."""
-    info = classify_att(exc, "read")
-    code, low = info["code"], str(exc).lower()
+    return _sweep_state_from_err(classify_att(exc, "read"))
+
+
+def _sweep_state_from_err(info):
+    """classify_att(...) dict -> (state, detail). 'empty' = no attribute there."""
+    code = info.get("code")
+    low = str(info.get("error", "")).lower()
     if code in (0x01, 0x0A) or "not found" in low or "invalid handle" in low:
         return "empty", None
     if code == 0x02:
@@ -2735,41 +2783,156 @@ def _sweep_classify(exc):
         return "protected", f"{ATT_ERRORS[code]} (exists, security required)"
     if code is not None:
         return "exists", ATT_ERRORS[code]
-    return "exists?", (info["name"] or str(exc)[:40])  # unmapped error: probably present
+    return "exists?", (info.get("name") or low[:40])  # unmapped error: probably present
+
+
+def _sweep_decode(type_short, data):
+    """Decodes a raw-read value given the attribute TYPE (known via Find
+    Information): service / include / characteristic declarations, CCCD.
+    Returns a human string, or None when nothing special to say."""
+    if data is None:
+        return None
+    if type_short == "2800":
+        u = decode_service_declaration(data)
+        return f"PRIMARY service {uuid_label(_full_uuid(u))}" if u else None
+    if type_short == "2801":
+        u = decode_service_declaration(data)
+        return f"SECONDARY service {uuid_label(_full_uuid(u))}" if u else None
+    if type_short == "2802":
+        inc = decode_include_declaration(data)
+        if inc:
+            s, e, u = inc
+            return (f"INCLUDE → handles 0x{s:04x}-0x{e:04x}"
+                    + (f" ({uuid_label(_full_uuid(u))})" if u else ""))
+        return None
+    if type_short == "2803":
+        decl = _decode_char_declaration(data)
+        if decl:
+            _props, vh, u, letters = decl
+            return f"char decl → {uuid_label(_full_uuid(u))} [{'/'.join(letters) or '—'}] val@0x{vh:04x}"
+        return None
+    if type_short == "2902":
+        return f"CCCD → {decode_cccd(data)}"
+    return None
+
+
+def _sweep_record(handle, type_uuid, data, err, known):
+    """Builds a sweep record for a handle whose TYPE is known (Find Information)."""
+    short = _desc_short(type_uuid) if type_uuid else None
+    if err is not None:
+        state, detail = _sweep_state_from_err(err)
+        if state == "empty":  # Find Information proved it exists; the read was just refused
+            state, detail = "exists", (detail or "read refused")
+    else:
+        state, detail = "readable", f"{len(data)} b"
+    return {"handle": handle, "type": type_uuid, "type_short": short,
+            "type_label": uuid_label(type_uuid) if type_uuid else "",
+            "state": state, "detail": detail,
+            "decoded": _sweep_decode(short, data),
+            "hidden": handle not in known, "known": known.get(handle)}
 
 
 async def _sweep_run(client, rng=None):
-    """Sweeps the handles with a RAW ATT read (by handle) to map the
-    attribute table — including the HIDDEN handles that GATT discovery does
-    not return. Returns (records, nb_empty, (start, end))."""
+    """Raw ATT enumeration of the attribute table, INCLUDING attributes that
+    primary-service discovery (bleak / BlueZ) never returns — chiefly secondary
+    services (type 0x2801) and include declarations (0x2802).
+
+    When the backend offers Find Information (bluepy), every handle's attribute
+    TYPE is known, so each declaration value is decoded (service UUID, include
+    range, char declaration). Otherwise we fall back to a blind per-handle read
+    (no type, so declarations cannot be told apart). Returns (records, nb_empty,
+    (start, end))."""
     known = _known_handles(client)
     maxk = max(known) if known else 0x20
     start, end = rng or (0x0001, min(0xFFFF, max(0x00FF, maxk + 0x30)))
-    records, empty_count = [], 0
-    for h in range(start, end + 1):
+
+    typed = None
+    finder = getattr(client, "find_information", None)
+    if finder is not None:
         try:
-            data = bytes(await client.read_gatt_descriptor(h))
-            state, detail = "readable", f"{len(data)} b"
-        except Exception as e:  # noqa: BLE001
-            if not client.is_connected:
-                print("[ERROR] connection lost during the sweep.")
+            typed = await finder(start, end)
+        except Exception:  # noqa: BLE001 — fall back to the blind sweep
+            typed = None
+
+    # Reading an encryption/MITM/auth-gated VALUE on an unpaired link often makes
+    # the peripheral drop the connection. One such handle must not abort the whole
+    # sweep: we record it as protected, reconnect, and carry on with the next.
+    reconnects = 0
+    max_reconnects = 12
+
+    async def _dropped_abort():
+        nonlocal reconnects
+        reconnects += 1
+        if reconnects > max_reconnects:
+            print("[ERROR] too many link drops during the sweep — stopping "
+                  "(partial results).")
+            return True
+        if not await _reconnect(client):
+            print("[ERROR] connection lost during the sweep and reconnect failed "
+                  "(partial results).")
+            return True
+        return False
+
+    records, empty_count = [], 0
+    if typed is not None:
+        for h, type_uuid in typed:
+            data, err = await _raw_read_handle(client, h)
+            if not client.is_connected:   # the read dropped the link
+                rec = _sweep_record(h, type_uuid, None, err, known)
+                rec["state"] = "protected"
+                rec["detail"] = "link dropped on read (encryption/MITM/auth likely)"
+                records.append(rec)
+                if await _dropped_abort():
+                    break
+                continue
+            records.append(_sweep_record(h, type_uuid, data, err, known))
+    else:
+        for h in range(start, end + 1):
+            dropped = False
+            try:
+                data = bytes(await client.read_gatt_descriptor(h))
+                state, detail = "readable", f"{len(data)} b"
+            except Exception as e:  # noqa: BLE001
+                if not client.is_connected:
+                    dropped = True
+                    state, detail = "protected", "link dropped on read (encryption/MITM/auth likely)"
+                else:
+                    state, detail = _sweep_classify(e)
+            if state == "empty":
+                empty_count += 1
+                continue
+            records.append({"handle": h, "type": None, "type_short": None,
+                            "type_label": "", "state": state, "detail": detail,
+                            "decoded": None, "hidden": h not in known,
+                            "known": known.get(h)})
+            if dropped and await _dropped_abort():
                 break
-            state, detail = _sweep_classify(e)
-        if state == "empty":
-            empty_count += 1
-            continue
-        records.append({"handle": h, "state": state, "detail": detail,
-                        "hidden": h not in known, "known": known.get(h)})
     return records, empty_count, (start, end)
 
 
 def _sweep_print(records, empty_count, rng):
     start, end = rng
-    print(f"ATT sweep 0x{start:04x}→0x{end:04x} (bluepy, raw read by handle)")
-    rows = [[f"0x{r['handle']:04x}", r["state"], r["detail"] or "",
-             "⚠️ HIDDEN" if r["hidden"] else (r["known"] or "")] for r in records]
-    print(tabulate(rows, headers=["Handle", "State", "Detail", "Discovery"],
+    typed = any(r.get("type") for r in records)
+    print(f"ATT sweep 0x{start:04x}→0x{end:04x} (bluepy, raw read by handle"
+          + (" + Find Information: attribute types known)" if typed
+             else ") — no Find Information: types unknown, declarations not decoded"))
+    rows = [[f"0x{r['handle']:04x}", r.get("type_label") or "", r["state"],
+             r.get("decoded") or r.get("detail") or "",
+             "⚠️ HIDDEN" if r["hidden"] else (r.get("known") or "")]
+            for r in records]
+    print(tabulate(rows, headers=["Handle", "Type", "State", "Decoded / detail", "Discovery"],
                    tablefmt="rounded_grid") if rows else "No attribute in the range.")
+
+    # Structural findings a plain GATT discovery would miss.
+    sec = [r for r in records if r.get("type_short") == "2801"]
+    inc = [r for r in records if r.get("type_short") == "2802"]
+    for label, group in (("SECONDARY service(s) (0x2801) — invisible to standard GATT discovery", sec),
+                         ("INCLUDE declaration(s) (0x2802)", inc)):
+        if group:
+            print(f"\n⚠️ {len(group)} {label}:")
+            for r in group:
+                print(f"     0x{r['handle']:04x}: {r.get('decoded') or '(undecoded)'}")
+
     lis = sum(1 for r in records if r["state"] == "readable")
     pro = sum(1 for r in records if r["state"] == "protected")
     oth, caches = len(records) - lis - pro, sum(1 for r in records if r["hidden"])
@@ -2777,7 +2940,7 @@ def _sweep_print(records, empty_count, rng):
           + (f", {oth} other(s)" if oth else "")
           + (f" — including ⚠️ {caches} HIDDEN (outside GATT discovery)"
              if caches else " — all seen by GATT discovery, none hidden")
-          + f". {empty_count} empty handle(s).")
+          + (f". {empty_count} empty handle(s)." if empty_count else "."))
 
 
 async def report(client, args, adv):

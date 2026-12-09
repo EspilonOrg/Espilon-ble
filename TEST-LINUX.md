@@ -101,6 +101,20 @@ Reference target: BLE CTF ESP32 — MAC `AC:EB:E6:DA:26:8A`, name `BLECTF_268A`.
       (check the bleak vs gatttool handle mapping)
 - [ ] `python ble_tools.py --backend bluepy read AC:EB:E6:DA:26:8A 0x29`
 
+### 4b. Secondary / included services (raw sweep)
+
+Requires a device exposing a secondary service (BLE CTF firmware with the
+second GATT app: secondary service `0xFE00` / char `0xFE01`).
+
+- [ ] `python ble_tools.py info <mac>` → the secondary service `0xFE00`/`0xFE01`
+      does **NOT** appear (primary-service discovery hides it)
+- [ ] `sudo python ble_tools.py audit sweep <mac>` → the `0x2801` SECONDARY
+      service is listed, decoded (`SECONDARY service 0xfe00`) and flagged
+      **⚠️ HIDDEN**, with the "N SECONDARY service(s) … invisible to standard
+      GATT discovery" summary line
+- [ ] (web) `sudo python3 ble_web.py --backend bluepy` → **🔍 Sweep** shows the
+      Type column and decodes the secondary service
+
 ## 5. Global packaging (pipx)
 
 - [ ] `pipx install .` → `ble-tools` command available outside the venv

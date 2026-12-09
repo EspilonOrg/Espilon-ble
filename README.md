@@ -180,7 +180,7 @@ Deciding quickly:
 | find a value by brute force, or probe lengths | `brute` (`--lengths`) |
 | know what is accessible without and then with pairing | `audit gatt` then `audit pairing` |
 | a report to keep / share / compare | `report` (`--format html`, `--diff`) |
-| find **hidden** attributes (outside discovery) | `audit sweep` (bluepy auto) |
+| find **hidden** attributes — incl. **secondary / included services** — outside discovery | `audit sweep` (bluepy auto) |
 | chain several commands without reconnecting | `shell` |
 | check that the environment is ready | `doctor` |
 
@@ -654,7 +654,7 @@ python ble_tools.py audit gatt AC:EB:E6:DA:26:8A --json > report.json
 | `active` | 🟡 `SCAN_REQ` transmitted | active scan, triggers `SCAN_RSP`, **no connection** |
 | `gatt` | ⚡ visible connection | connects (`CONNECT_IND`) and reads the characteristics |
 | `descriptors` | ⚡ visible connection | reads & decodes each characteristic's descriptors (CCCD, user desc, presentation format, extended properties) with a per-descriptor security verdict |
-| `sweep` | 🔍 raw ATT sweep | reads each handle by force → reveals **hidden** attributes (bluepy auto; cf. [dedicated section](#audit-sweep-enumeration-by-handle-sweeping)) |
+| `sweep` | 🔍 raw ATT sweep + Find Information | reads each handle by force → reveals **hidden** attributes and decodes **secondary (0x2801) / included (0x2802) services** (bluepy auto; cf. [dedicated section](#audit-sweep-enumeration-by-handle-sweeping)) |
 | `pairing` | 🔐 SMP | audits, **pairs**, re-audits, shows what the encrypted link unlocks |
 | `write` | ✍️ modifies the device | bracketed write probe (rewrites the value read) |
 
@@ -930,8 +930,9 @@ permissions are only discovered by **trying** and reading the ATT error code.
 Better: a server may have **hidden** attributes, which do not come out
 of GATT discovery but still respond to a direct read by handle.
 
-The audit's **`sweep`** level reads **each handle** of a range in **raw ATT**
-and classifies the response:
+The audit's **`sweep`** level first runs an ATT **Find Information** scan (so it
+learns every handle's **attribute type**), then reads **each handle** of a range
+in **raw ATT** and classifies the response:
 
 - **readable** → the attribute exists and leaks its value;
 - **protected** → it exists but refuses (`Read Not Permitted` 0x02, or security
@@ -941,6 +942,18 @@ and classifies the response:
 
 Handles that exist but **do not appear** in GATT discovery are
 marked **⚠️ HIDDEN**.
+
+Because the attribute **type** is known (Find Information), the sweep also
+**decodes the declarations that a classic `info` never shows**:
+
+- **secondary services** (`0x2801`) — services meant to be *included* by another,
+  never returned by primary-service discovery (so bleak/BlueZ, and `info`, miss them);
+- **include declarations** (`0x2802`) — decoded to the included handle range + UUID;
+- **characteristic declarations** (`0x2803`) and **CCCD** (`0x2902`).
+
+Any secondary service or include found is called out in a dedicated summary
+(**⚠️ N SECONDARY service(s) … invisible to standard GATT discovery**). This is
+the reliable way to spot a service that a device keeps out of normal discovery.
 
 ```
 python3 ble_tools.py audit sweep AC:EB:E6:DA:26:8A

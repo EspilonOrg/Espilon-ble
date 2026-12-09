@@ -232,10 +232,10 @@ const I18N={
     "sub.count":"{n} subscribed",
     "sweep.title":"🔍 ATT sweep — reveal hidden handles","sweep.handles":"handles",
     "sweep.run":"Run","sweep.running":"sweeping… (this may take a few seconds)",
-    "sweep.hint":"reads every handle in the range with raw ATT; reveals those outside GATT discovery.",
+    "sweep.hint":"Find Information + raw ATT read on every handle in the range; reveals attributes outside GATT discovery and decodes secondary (0x2801) / included (0x2802) services.",
     "sweep.needBluepy":"The sweep requires the bluepy backend. Relaunch: <code>sudo python3 ble_web.py --backend bluepy</code>",
     "sweep.summary":"{n} attribute(s), of which <b class=\"hidtag\">{k} hidden</b> (outside GATT discovery) · 0x{s}→0x{e}",
-    "sweep.thHandle":"Handle","sweep.thState":"State","sweep.thDetail":"Detail","sweep.thValue":"Value","sweep.thDisc":"Discovery",
+    "sweep.thHandle":"Handle","sweep.thType":"Type","sweep.thState":"State","sweep.thDetail":"Decoded / detail","sweep.thValue":"Value","sweep.thDisc":"Discovery",
     "sweep.hidden":"⚠️ HIDDEN","sweep.shown":"discovered",
     "state.readable":"readable","state.protected":"protected",
     "fb.describe":"📝 Describe a change here","fb.copyId":"📋 Copy the block identity","fb.cancel":"✕ Cancel",
@@ -281,10 +281,10 @@ const I18N={
     "sub.count":"{n} abonnées",
     "sweep.title":"🔍 Balayage ATT — révéler les handles cachés","sweep.handles":"handles",
     "sweep.run":"Lancer","sweep.running":"balayage en cours… (ça peut prendre quelques secondes)",
-    "sweep.hint":"lis tous les handles de la plage en ATT brut ; révèle ceux hors découverte GATT.",
+    "sweep.hint":"Find Information + lecture ATT brute de chaque handle de la plage ; révèle les attributs hors découverte GATT et décode les services secondaires (0x2801) / inclus (0x2802).",
     "sweep.needBluepy":"Le balayage exige le backend bluepy. Relance : <code>sudo python3 ble_web.py --backend bluepy</code>",
     "sweep.summary":"{n} attribut(s), dont <b class=\"hidtag\">{k} caché(s)</b> (hors découverte GATT) · 0x{s}→0x{e}",
-    "sweep.thHandle":"Handle","sweep.thState":"État","sweep.thDetail":"Détail","sweep.thValue":"Valeur","sweep.thDisc":"Découverte",
+    "sweep.thHandle":"Handle","sweep.thType":"Type","sweep.thState":"État","sweep.thDetail":"Décodé / détail","sweep.thValue":"Valeur","sweep.thDisc":"Découverte",
     "sweep.hidden":"⚠️ CACHÉ","sweep.shown":"découvert",
     "state.readable":"lisible","state.protected":"protégé",
     "fb.describe":"📝 Décrire un changement ici","fb.copyId":"📋 Copier l'identité du bloc","fb.cancel":"✕ Annuler",
@@ -553,11 +553,12 @@ async function runSweep(){
   const hidden=r.results.filter(x=>x.hidden).length;
   $('#swMsg').innerHTML=t('sweep.summary',{n:r.results.length,k:hidden,
     s:start.toString(16).padStart(4,'0'),e:end.toString(16).padStart(4,'0')});
-  $('#swResults').innerHTML='<table><thead><tr><th>'+esc(t('sweep.thHandle'))+'</th><th>'+esc(t('sweep.thState'))+'</th><th>'+esc(t('sweep.thDetail'))+'</th><th>'+esc(t('sweep.thValue'))+'</th><th>'+esc(t('sweep.thDisc'))+'</th></tr></thead><tbody>'+
+  $('#swResults').innerHTML='<table><thead><tr><th>'+esc(t('sweep.thHandle'))+'</th><th>'+esc(t('sweep.thType'))+'</th><th>'+esc(t('sweep.thState'))+'</th><th>'+esc(t('sweep.thDetail'))+'</th><th>'+esc(t('sweep.thValue'))+'</th><th>'+esc(t('sweep.thDisc'))+'</th></tr></thead><tbody>'+
     r.results.map(x=>`<tr class="${x.hidden?'hid':''}">
       <td><code>${hx(x.handle)}</code></td>
+      <td class="muted">${esc(x.type_label||'')}</td>
       <td class="${STATE_CLS[x.state]||'muted'}">${esc(stateLabel(x.state))}</td>
-      <td class="muted">${esc(x.detail||'')}</td>
+      <td class="${x.decoded?'':'muted'}">${esc(x.decoded||x.detail||'')}</td>
       <td>${x.hex!==undefined?fmtVal(x.hex,x.ascii):'<span class="muted">—</span>'}</td>
       <td>${x.hidden?'<span class="hidtag">'+esc(t('sweep.hidden'))+'</span>':'<span class="muted">'+esc(t('sweep.shown'))+'</span>'}</td></tr>`).join('')+
     '</tbody></table>';
