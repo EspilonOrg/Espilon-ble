@@ -960,6 +960,20 @@ python3 ble_tools.py audit sweep AC:EB:E6:DA:26:8A
 python3 ble_tools.py audit sweep AC:EB:E6:DA:26:8A -r 0x0001-0x00ff
 ```
 
+**`--deep` (verify the whole table).** Find Information is itself a discovery
+request — a non-conformant server could answer it while **omitting** a handle it
+still serves on a direct read. With `--deep`, after the Find Information pass the
+sweep **reads every handle of the range by force** (blind) and flags any that
+responds but was *not* listed by Find Information as **⚠️⚠️ beyond Find
+Information**. Slower (one read per handle), so scope it with `-r`:
+
+```
+python3 ble_tools.py audit sweep AC:EB:E6:DA:26:8A --deep -r 0x0001-0x00ff
+```
+
+A security-gated read that drops the link does not abort the sweep: the handle
+is recorded as *protected*, the tool reconnects and carries on.
+
 The `sweep` level **automatically forces the bluepy backend** (the raw ATT
 read by handle is not possible via bleak/BlueZ, which only reads the
 **discovered** attributes) - no need to type `--backend bluepy`. bluepy requires

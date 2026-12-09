@@ -114,6 +114,14 @@ second GATT app: secondary service `0xFE00` / char `0xFE01`).
       GATT discovery" summary line
 - [ ] (web) `sudo python3 ble_web.py --backend bluepy` → **🔍 Sweep** shows the
       Type column and decodes the secondary service
+- [x] `sudo python ble_tools.py audit sweep <mac> -r 0x005b-0x0070` → the
+      secondary service `0xFE00` appears at `0x0061` (⚠️ HIDDEN); the ENC_MITM
+      chars (ff21/ff22) drop the link → "protected", the sweep reconnects and
+      continues (validated on ESP32-C6)
+- [ ] `sudo python ble_tools.py audit sweep <mac> --deep -r 0x0001-0x00ff` → the
+      blind pass runs; a handle served on a raw read but omitted from Find
+      Information shows as **⚠️⚠️ beyond Find Information** (needs a non-conformant
+      server to actually trigger)
 
 ## 5. Global packaging (pipx)
 

@@ -34,7 +34,7 @@ Priorities: **P1** core of the audit · **P2** convenience/depth · **P3** advan
 |---|---|---|
 | Services + characteristics + properties | ✅ | `info` |
 | **Descriptors** (CCCD, user desc, presentation format…) | 🟡 | full descriptor enumeration |
-| **Included** / secondary services | ✅ | `audit sweep` (Find Information → decodes 0x2801 secondary & 0x2802 include declarations that primary-service discovery hides) |
+| **Included** / secondary services | ✅ | `audit sweep` (Find Information → decodes 0x2801 secondary & 0x2802 include declarations that primary-service discovery hides; `--deep` also brute-reads the range to catch handles omitted from Find Information itself) |
 | **Naming of known UUIDs** (assigned numbers) | ✅ | `uuid_label` (SIG assigned numbers via bleak + `SHORT_NAMES`) |
 | Full GATT dump in JSON (baseline) | 🟡 | `info --json` + desc |
 

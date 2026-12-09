@@ -1865,11 +1865,12 @@ async def _audit_connected(client, args, levels):
                   "handle, impossible via bleak/BlueZ). Re-run: sudo python3 ble_tools.py "
                   "audit sweep <mac>", file=sys.stderr if as_json else sys.stdout)
         else:
-            records, empty_count, rng = await _sweep_run(client, getattr(args, "range", None))
+            records, empty_count, rng = await _sweep_run(
+                client, getattr(args, "range", None), deep=getattr(args, "deep", False))
             if as_json:
                 results["sweep"] = {"attributes": records, "empty": empty_count, "range": list(rng)}
             else:
-                _sweep_print(records, empty_count, rng)
+                _sweep_print(records, empty_count, rng, deep=getattr(args, "deep", False))
 
     if "pairing" in levels:
         _audit_banner("pairing", as_json)
@@ -2829,10 +2830,19 @@ def _sweep_record(handle, type_uuid, data, err, known):
             "type_label": uuid_label(type_uuid) if type_uuid else "",
             "state": state, "detail": detail,
             "decoded": _sweep_decode(short, data),
-            "hidden": handle not in known, "known": known.get(handle)}
+            "hidden": handle not in known, "known": known.get(handle),
+            "beyond_find_info": False}
 
 
-async def _sweep_run(client, rng=None):
+def _blind_record(h, state, detail, known, beyond=False):
+    """Record for a handle read blindly (no Find Information type)."""
+    return {"handle": h, "type": None, "type_short": None, "type_label": "",
+            "state": state, "detail": detail, "decoded": None,
+            "hidden": h not in known, "known": known.get(h),
+            "beyond_find_info": beyond}
+
+
+async def _sweep_run(client, rng=None, deep=False):
     """Raw ATT enumeration of the attribute table, INCLUDING attributes that
     primary-service discovery (bleak / BlueZ) never returns — chiefly secondary
     services (type 0x2801) and include declarations (0x2802).
@@ -2840,8 +2850,12 @@ async def _sweep_run(client, rng=None):
     When the backend offers Find Information (bluepy), every handle's attribute
     TYPE is known, so each declaration value is decoded (service UUID, include
     range, char declaration). Otherwise we fall back to a blind per-handle read
-    (no type, so declarations cannot be told apart). Returns (records, nb_empty,
-    (start, end))."""
+    (no type, so declarations cannot be told apart).
+
+    With `deep`, after the Find Information pass we ALSO read every handle of the
+    range that Find Information did not list — catching an attribute a
+    non-conformant server omits from Find Information itself (flagged
+    'beyond Find Information'). Returns (records, nb_empty, (start, end))."""
     known = _known_handles(client)
     maxk = max(known) if known else 0x20
     start, end = rng or (0x0001, min(0xFFFF, max(0x00FF, maxk + 0x30)))
@@ -2875,6 +2889,7 @@ async def _sweep_run(client, rng=None):
 
     records, empty_count = [], 0
     if typed is not None:
+        seen = {h for h, _ in typed}
         for h, type_uuid in typed:
             data, err = await _raw_read_handle(client, h)
             if not client.is_connected:   # the read dropped the link
@@ -2886,6 +2901,28 @@ async def _sweep_run(client, rng=None):
                     break
                 continue
             records.append(_sweep_record(h, type_uuid, data, err, known))
+
+        # Deep pass: brute-force the handles Find Information did NOT return.
+        if deep and client.is_connected:
+            for h in range(start, end + 1):
+                if h in seen:
+                    continue
+                data, err = await _raw_read_handle(client, h)
+                if not client.is_connected:
+                    records.append(_blind_record(
+                        h, "protected", "link dropped on read (encryption/MITM/auth likely)",
+                        known, beyond=True))
+                    if await _dropped_abort():
+                        break
+                    continue
+                if err is not None:
+                    state, detail = _sweep_state_from_err(err)
+                    if state == "empty":
+                        empty_count += 1
+                        continue
+                else:
+                    state, detail = "readable", f"{len(data)} b"
+                records.append(_blind_record(h, state, detail, known, beyond=True))
     else:
         for h in range(start, end + 1):
             dropped = False
@@ -2901,24 +2938,27 @@ async def _sweep_run(client, rng=None):
             if state == "empty":
                 empty_count += 1
                 continue
-            records.append({"handle": h, "type": None, "type_short": None,
-                            "type_label": "", "state": state, "detail": detail,
-                            "decoded": None, "hidden": h not in known,
-                            "known": known.get(h)})
+            records.append(_blind_record(h, state, detail, known))
             if dropped and await _dropped_abort():
                 break
+    records.sort(key=lambda r: r["handle"])
     return records, empty_count, (start, end)
 
 
-def _sweep_print(records, empty_count, rng):
+def _sweep_print(records, empty_count, rng, deep=False):
     start, end = rng
     typed = any(r.get("type") for r in records)
     print(f"ATT sweep 0x{start:04x}→0x{end:04x} (bluepy, raw read by handle"
           + (" + Find Information: attribute types known)" if typed
              else ") — no Find Information: types unknown, declarations not decoded"))
+
+    def discovery(r):
+        if r.get("beyond_find_info"):
+            return "⚠️⚠️ beyond Find Information"
+        return "⚠️ HIDDEN" if r["hidden"] else (r.get("known") or "")
+
     rows = [[f"0x{r['handle']:04x}", r.get("type_label") or "", r["state"],
-             r.get("decoded") or r.get("detail") or "",
-             "⚠️ HIDDEN" if r["hidden"] else (r.get("known") or "")]
+             r.get("decoded") or r.get("detail") or "", discovery(r)]
             for r in records]
     print(tabulate(rows, headers=["Handle", "Type", "State", "Decoded / detail", "Discovery"],
                    tablefmt="rounded_grid") if rows else "No attribute in the range.")
@@ -2926,12 +2966,18 @@ def _sweep_print(records, empty_count, rng):
     # Structural findings a plain GATT discovery would miss.
     sec = [r for r in records if r.get("type_short") == "2801"]
     inc = [r for r in records if r.get("type_short") == "2802"]
+    beyond = [r for r in records if r.get("beyond_find_info")]
     for label, group in (("SECONDARY service(s) (0x2801) — invisible to standard GATT discovery", sec),
                          ("INCLUDE declaration(s) (0x2802)", inc)):
         if group:
             print(f"\n⚠️ {len(group)} {label}:")
             for r in group:
                 print(f"     0x{r['handle']:04x}: {r.get('decoded') or '(undecoded)'}")
+    if beyond:
+        print(f"\n⚠️⚠️ {len(beyond)} attribute(s) BEYOND Find Information — exist on a raw "
+              f"read but the server omits them from Find Information itself:")
+        for r in beyond:
+            print(f"     0x{r['handle']:04x}: {r['state']} ({r.get('detail') or ''})")
 
     lis = sum(1 for r in records if r["state"] == "readable")
     pro = sum(1 for r in records if r["state"] == "protected")
@@ -2941,6 +2987,10 @@ def _sweep_print(records, empty_count, rng):
           + (f" — including ⚠️ {caches} HIDDEN (outside GATT discovery)"
              if caches else " — all seen by GATT discovery, none hidden")
           + (f". {empty_count} empty handle(s)." if empty_count else "."))
+    if typed and not deep:
+        print("[HINT] Find Information itself could hide a handle on a non-conformant "
+              "server. To read every handle of the range by force and catch it, add "
+              "--deep (slower).")
 
 
 async def report(client, args, adv):
@@ -3254,6 +3304,10 @@ def add_audit_args(p):
                         "run the whole command with sudo (btmon requires root).")
     p.add_argument("-r", "--range", type=parse_range, default=None,
                    help="'sweep' level: range of handles to sweep (e.g. 0x0001-0x00ff; default: auto)")
+    p.add_argument("--deep", action="store_true",
+                   help="'sweep' level: after Find Information, also read EVERY handle of the "
+                        "range by force (blind sweep) to catch an attribute that Find Information "
+                        "itself omits (a non-conformant server) — flagged 'beyond Find Information'. Slower.")
     p.add_argument("--json", action="store_true", help="JSON output (gatt/pairing/write levels)")
     p.add_argument("--pair", action="store_true",
                    help="Pair (SMP) first so link-encrypted characteristics are reachable, "
