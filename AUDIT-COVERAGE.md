@@ -35,7 +35,7 @@ Priorities: **P1** core of the audit · **P2** convenience/depth · **P3** advan
 | Services + characteristics + properties | ✅ | `info` |
 | **Descriptors** (CCCD, user desc, presentation format…) | 🟡 | full descriptor enumeration |
 | **Included** / secondary services | ⬜ P2 | full GATT traversal |
-| **Naming of known UUIDs** (assigned numbers) | ⬜ P2 | UUID database → name |
+| **Naming of known UUIDs** (assigned numbers) | ✅ | `uuid_label` (SIG assigned numbers via bleak + `SHORT_NAMES`) |
 | Full GATT dump in JSON (baseline) | 🟡 | `info --json` + desc |
 
 ## C. Access audit (cleartext vs advertised) — **core**
@@ -81,9 +81,9 @@ Priorities: **P1** core of the audit · **P2** convenience/depth · **P3** advan
 |---|---|---|
 | Write a value (text/hex), optional listening | ✅ | `write` |
 | Sweep a range / wordlist + summary of responses | ✅ | `brute` |
-| **Boundary tests** (min/max length, MTU, overflow) | ⬜ P2 | `brute --lengths` |
+| **Boundary tests** (min/max length, MTU, overflow) | ✅ | `brute --lengths` (`brute_lengths`: boundary write lengths, reports what is accepted) |
 | Structured fuzzing / mutation + ranking of reactions | ⬜ P3 | mutation engine |
-| **Crash/disconnect** detection during a write | ⬜ P2 | monitor the link |
+| **Crash/disconnect** detection during a write | 🟡 | detected during `brute --lengths`; not yet a general per-write monitor |
 
 ## G. Low layer / link (beyond the GATT client)
 
@@ -110,8 +110,8 @@ Priorities: **P1** core of the audit · **P2** convenience/depth · **P3** advan
 | JSON on `audit` | ✅ | `audit gatt --json` |
 | **Consolidated device report** (advertising+GATT+audit) | ✅ | `report <mac>` (MD/JSON, read-only) |
 | Readable Markdown export | ✅ | `report --format md` |
-| HTML export | ⬜ P2 | `report --format html` |
-| Report including `audit pairing` | ⬜ P2 | `report --pair` |
+| HTML export | ✅ | `report --format html` (`_report_html`) |
+| Report including `audit pairing` | ✅ | `report --pair` (`_report_pairing`) |
 | Baseline + comparison over time | ✅ | `report --diff` ; `report --json` serves as a baseline |
 
 ## J. Outside the "GATT client" scope (🔧 hardware / third-party tools)
