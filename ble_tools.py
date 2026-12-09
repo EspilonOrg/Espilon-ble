@@ -1893,6 +1893,65 @@ async def _bluez_pairing_agent():
             bus.disconnect()
 
 
+async def _bluez_is_bonded(address, iface="0"):
+    """Return True if BlueZ currently stores a bond/pairing for the device. Linux only."""
+    if not IS_LINUX:
+        return False
+    try:
+        from dbus_fast.aio import MessageBus
+        from dbus_fast import BusType
+    except Exception:
+        return False
+    adapter = re.sub(r"\D", "", str(iface)) or "0"
+    prefix = f"/org/bluez/hci{adapter}/"
+    target = address.upper()
+    bus = None
+    try:
+        bus = await MessageBus(bus_type=BusType.SYSTEM).connect()
+        intro = await bus.introspect("org.bluez", "/")
+        om = bus.get_proxy_object("org.bluez", "/", intro).get_interface(
+            "org.freedesktop.DBus.ObjectManager")
+        objects = await om.call_get_managed_objects()
+        for path, ifaces in objects.items():
+            dev = ifaces.get("org.bluez.Device1")
+            if not path.startswith(prefix) or not dev:
+                continue
+            props = {k: v.value for k, v in dev.items()}
+            if str(props.get("Address", "")).upper() == target:
+                return bool(props.get("Bonded") or props.get("Paired"))
+        return False
+    except Exception:  # noqa: BLE001
+        return False
+    finally:
+        with contextlib.suppress(Exception):
+            if bus is not None:
+                bus.disconnect()
+
+
+def _maybe_stale_bond_hint(args, exc):
+    """On a connect/discovery drop where BlueZ still holds a bond, tell the user it
+    is likely a STALE bond (peripheral reset -> cleared its keys, so the two sides no
+    longer match) and that 'unpair' clears it. Turns a cryptic 'device disconnected'
+    into an actionable message."""
+    if not IS_LINUX or getattr(args, "backend", "bleak") == "bluepy":
+        return
+    mac = getattr(args, "mac", None)
+    if not mac:
+        return
+    msg = str(exc).lower()
+    if "disconnect" not in msg and "discover" not in msg:
+        return
+    try:
+        bonded = asyncio.run(_bluez_is_bonded(mac, getattr(args, "iface", "0")))
+    except Exception:  # noqa: BLE001
+        bonded = False
+    if bonded:
+        print(f"[HINT] The link dropped during connection, and BlueZ still has a bond for "
+              f"{mac}. This is usually a STALE bond: the peripheral was reset and cleared "
+              f"its keys, so the two sides no longer match. Clear it and retry:\n"
+              f"         python3 ble_tools.py unpair {mac}")
+
+
 async def _bluez_free_held_device(address, iface="0"):
     """Best-effort: if BlueZ holds the device connected (e.g. after bonding), it no
     longer advertises and a scan-based connect fails with 'not found'. Disconnect it
@@ -3257,6 +3316,7 @@ def cli():
         print("\nStopped by the user.")
     except BLE_ERRORS + (TimeoutError, OSError) as e:
         print(f"Error: {e}")
+        _maybe_stale_bond_hint(args, e)
         sys.exit(1)
     finally:
         if real_mac:
