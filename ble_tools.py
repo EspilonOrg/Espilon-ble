@@ -3091,11 +3091,17 @@ def build_parser():
     info_p = sub.add_parser("info", help="Show the services and characteristics")
     info_p.add_argument("mac")
     add_info_args(info_p)
+    info_p.add_argument("--pair", action="store_true",
+                        help="Pair (SMP) first so link-encrypted characteristics are readable, "
+                             "then unpair at the end (temporary bond; Linux/bleak).")
 
     read_p = sub.add_parser("read", help="Read a characteristic or a descriptor")
     read_p.add_argument("mac")
     add_target(read_p)
     add_read_args(read_p)
+    read_p.add_argument("--pair", action="store_true",
+                        help="Pair (SMP) first to reach a link-encrypted characteristic, then "
+                             "unpair at the end (temporary bond; Linux/bleak).")
 
     write_p = sub.add_parser("write", help="Write to a characteristic or a descriptor")
     write_p.add_argument("mac")
@@ -3261,6 +3267,7 @@ async def main(args):
     # Free it first so it re-advertises — no manual 'bluetoothctl disconnect' needed.
     await _bluez_free_held_device(args.mac, args.iface)
 
+    pair_requested = getattr(args, "pair", False)  # 'read'/'info' --pair: temporary bond
     async with client:
         if args.mtu is not None:
             if args.mtu == client.mtu_size:
@@ -3271,12 +3278,22 @@ async def main(args):
                 print(f"[WARNING] bleak does not allow choosing the MTU: requested {args.mtu}, "
                       f"negotiated {client.mtu_size} (on Linux: --backend bluepy).")
 
+        if pair_requested:
+            print("── temporary pairing (--pair) ──")
+            await pair(client, backend=args.backend, suggest_reaudit=False)
+
         if args.command == "shell":
             await shell(client, args.mac, backend=args.backend)
         elif args.command == "report":
             await report(client, args, report_adv)
         else:
             await run_command(client, args, handle, uuid)
+
+    if pair_requested:
+        # Unpair OUTSIDE the connection: bleak's unpair tears down the D-Bus bus,
+        # which would otherwise break the 'async with client' exit.
+        print("── removing the temporary bond (--pair) ──")
+        await unpair(client, backend=args.backend)
 
 def cli():
     sys.stdout.reconfigure(errors="replace")
