@@ -2086,12 +2086,15 @@ async def pair(client, backend="bleak", suggest_reaudit=True):
     return bool(ok)
 
 
-async def unpair(client, backend="bleak"):
-    """Removes the pairing/bonding with the device."""
+async def unpair(client, backend="bleak", iface="0"):
+    """Removes the pairing/bonding with the device. On Linux bleak's unpair() return
+    value is unreliable (it often reports failure even when the bond was removed), so
+    we report based on the ACTUAL BlueZ bond state before/after instead."""
     if backend == "bluepy":
         print("[INFO] Unpairing is not handled by the bluepy backend. Use "
               "'bluetoothctl remove <mac>' on Linux.")
         return
+    was_bonded = await _bluez_is_bonded(client.address, iface) if IS_LINUX else None
     try:
         ok = await client.unpair()
     except NotImplementedError:
@@ -2107,8 +2110,17 @@ async def unpair(client, backend="bleak"):
             return
         print(f"[FAILED] Unpairing impossible: {e}")
         return
-    print("[OK] Unpaired." if ok else
-          "[INFO] Nothing to unpair (no existing pairing).")
+    if IS_LINUX:
+        # bleak's return is unreliable: trust the real bond state.
+        if await _bluez_is_bonded(client.address, iface):
+            print("[FAILED] The bond is still present after unpairing.")
+        elif was_bonded:
+            print("[OK] Unpaired (bond removed).")
+        else:
+            print("[INFO] Nothing to unpair (no existing pairing).")
+    else:
+        print("[OK] Unpaired." if ok else
+              "[INFO] Nothing to unpair (no existing pairing).")
 
 
 # ------------------------------------------------------- consolidated report
@@ -2738,7 +2750,7 @@ async def run_command(client, args, handle, uuid):
     elif args.command == "pair":
         await pair(client, backend=args.backend)
     elif args.command == "unpair":
-        await unpair(client, backend=args.backend)
+        await unpair(client, backend=args.backend, iface=args.iface)
 
 
 async def stop_notify_quietly(client, char):
@@ -3315,7 +3327,7 @@ async def main(args):
         # Moreover client.unpair() (BlueZ) tears down the D-Bus bus, which
         # makes the disconnect of 'async with client' fail (AssertionError).
         # So we run it outside a connection.
-        await unpair(client, backend=args.backend)
+        await unpair(client, backend=args.backend, iface=args.iface)
         return
 
     # A device BlueZ still holds connected (e.g. right after bonding) no longer
@@ -3349,7 +3361,7 @@ async def main(args):
         # Unpair OUTSIDE the connection: bleak's unpair tears down the D-Bus bus,
         # which would otherwise break the 'async with client' exit.
         print("── removing the temporary bond (--pair) ──")
-        await unpair(client, backend=args.backend)
+        await unpair(client, backend=args.backend, iface=args.iface)
 
 def cli():
     sys.stdout.reconfigure(errors="replace")
