@@ -54,13 +54,16 @@ Priorities: **P1** core of the audit · **P2** convenience/depth · **P3** advan
 
 | Capability | State | Cmd / lead |
 |---|---|---|
-| Pair / unpair | ✅ | `pair` / `unpair` |
-| Diff of chars unlocked by the encrypted link | ✅ | `audit pairing` |
+| Pair / unpair | ✅ | `pair` / `unpair` (NoInputNoOutput agent → Just Works succeeds on desktop; `unpair` reports the real bond state) |
+| Diff of chars unlocked by the encrypted link | ✅ | `audit pairing` (reliable: RemoveDevice + fresh-process after-pass) |
+| Temporary bond to read a protected char | ✅ | `read --pair` / `info --pair` (pair → read → unpair) |
 | Clean refusal + `bluetoothctl` recipe if backend without SMP | ✅ | bluepy → enriched message |
-| **Pairing method** (Just Works / Passkey / Numeric Comp / OOB) | ⬜ P1 | read from feature exchange |
-| **LE Secure Connections vs Legacy**, negotiated key size | ⬜ P1 | SMP pairing features |
-| **IO capabilities / MITM flag** reported | ⬜ P2 | SMP |
-| Bonding persistence (reconnection benefits from the link) | 🟡 | verify via re-audit |
+| **Pairing method** (Just Works / Passkey / Numeric Comparison) | ✅ | `audit pairing --smp` (btmon) |
+| **LE Secure Connections vs Legacy**, negotiated key size | ✅ | `audit pairing --smp` (btmon) |
+| **IO capabilities / MITM flag** reported | ✅ | `audit pairing --smp` (btmon) |
+| Bonding persistence (reconnection benefits from the link) | ✅ | verified via `audit pairing` / `--pair` re-read |
+| Stale-bond detection + guidance (peripheral reset ≠ host bond) | ✅ | `[HINT]` on disconnect → `unpair` |
+| OOB pairing detection | ⬜ P3 | untested (no OOB device) |
 | Test **minimum accepted key size** (downgrade) | ⬜ P3 | forced negotiation |
 
 ## E. Notifications / indications
@@ -136,13 +139,20 @@ To be **orchestrated**, not reimplemented:
    vendor name (BT SIG table) in `recon` and `report`. Still remaining: the detail
    of the raw AD structures (bleak pre-parses them) and the fine-grained address
    type/RPA *(better on Linux)*.
-4. **P1 — SMP pairing info** (method, LESC vs legacy, key size) in
-   `audit pairing`. *(depends on BlueZ ⇒ Linux)*
-5. **P2**: audited descriptors (not just listed), multi-`listen`, `brute`
+4. ✅ **SMP pairing info** (done) — method (Just Works / Passkey / Numeric
+   Comparison), LE Secure Connections vs Legacy, negotiated key size and IO
+   caps/MITM, via `audit pairing --smp` (btmon; Linux + sudo). Also delivered:
+   the NoInputNoOutput agent (Just Works pairing succeeds on desktop),
+   `read --pair` / `info --pair` (temporary bond), a reliable `audit pairing`
+   diff (RemoveDevice + fresh-process after-pass), and a stale-bond `[HINT]`.
+5. **P1 — next**: raw **AD structure** decoding (flags, 16/32/128-bit UUIDs,
+   service data, appearance, tx power) and fine-grained **address type / RPA**
+   from the advertising *(better on Linux)*.
+6. **P2**: audited descriptors (not just listed), multi-`listen`, `brute`
    boundaries, `report --format html`, `report --pair`.
 
-> Platform note: #4 and the fine-grained address type require **Linux/BlueZ**;
-> the rest of #3 (raw AD structures) depends on low-level access.
+> Platform note: the SMP capture (#4) and the fine-grained address type require
+> **Linux/BlueZ**; the raw AD structures (#5) depend on low-level access.
 
 > CTF guard-rail: all development is tested on **non-challenge** handles
 > (`0x29`, `0x2b`) or read-only (`recon`/`info`/`listen`/`audit passive|active|gatt`).
