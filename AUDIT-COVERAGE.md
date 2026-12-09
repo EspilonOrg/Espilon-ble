@@ -21,8 +21,8 @@ Priorities: **P1** core of the audit · **P2** convenience/depth · **P3** advan
 | Passive scan (name, MAC, RSSI) — default | ✅ | `recon` (passive) |
 | Active scan (SCAN_REQ → SCAN_RSP), optional | ✅ | `recon --active` |
 | Advertisement detail for a device | 🟡 | `recon <mac>` |
-| **Full AD structure decoding** (flags, UUIDs 16/32/128, service data, appearance, tx power) | ⬜ P1 | structured AD parser |
-| **Address type** (public / random static / RPA / non-resolvable) | ⬜ P1 | read from advertising |
+| **Full AD structure decoding** (flags, UUIDs 16/32/128, service data, appearance, tx power) | ✅ | `recon <mac>` (+ iBeacon / Eddystone content decode) |
+| **Address type** (public / random static / RPA / non-resolvable) | ✅ | `recon` via `classify_address` (2 MSBs → static/RPA/NRPA) |
 | **Company ID** lookup (manufacturer data) | ✅ | BT SIG table (`recon`/`report`) |
 | Connectable / scannable / directed | ⬜ P2 | PDU flags |
 | **RPA / MAC rotation** (traceability) observed over time | ⬜ P2 | extended scan + correlation |
@@ -45,7 +45,7 @@ Priorities: **P1** core of the audit · **P2** convenience/depth · **P3** advan
 | Actual read per char + classification | ✅ | `audit gatt` |
 | ATT error mapping (0x02/03/05/08/0c/0f) | ✅ | `audit gatt` |
 | JSON output | ✅ | `audit gatt --json` |
-| **Audit at the descriptor level** (not just chars) | ⬜ P1 | extend `audit gatt` |
+| **Audit at the descriptor level** (not just chars) | 🟡 | `audit gatt --descriptors` (enumerates, reads & decodes; lighter verdict than chars) |
 | **Write probe** with guard-rails (handle guard-rails) | ✅ | `audit write` (handles mandatory, `--write-all` to force) |
 | Distinguish **authentication vs encryption vs authorization** in the verdict | 🟡 | refine the wording per ATT code |
 | **Diff/baseline** between two audits (regression, before/after firmware) | ✅ | `report --diff baseline.json` (exit 2 on diff) |
@@ -145,14 +145,18 @@ To be **orchestrated**, not reimplemented:
    the NoInputNoOutput agent (Just Works pairing succeeds on desktop),
    `read --pair` / `info --pair` (temporary bond), a reliable `audit pairing`
    diff (RemoveDevice + fresh-process after-pass), and a stale-bond `[HINT]`.
-5. **P1 — next**: raw **AD structure** decoding (flags, 16/32/128-bit UUIDs,
-   service data, appearance, tx power) and fine-grained **address type / RPA**
-   from the advertising *(better on Linux)*.
-6. **P2**: audited descriptors (not just listed), multi-`listen`, `brute`
-   boundaries, `report --format html`, `report --pair`.
+5. ✅ **AD structure decoding + address type** (done) — `recon <mac>` decodes
+   flags, 16/32/128-bit service UUIDs, service data (incl. **Eddystone**),
+   manufacturer data (incl. Apple **iBeacon**), appearance and TX power, and
+   classifies the address (public / random **static / RPA / NRPA**). **No ⬜ P1
+   items remain** — only 🟡 (descriptor-level verdict) and P2/P3 below.
+6. **P2 — next**: a per-descriptor access verdict (finish the descriptor-level
+   audit), multi-`listen`, `brute` length boundaries, `report --format html`,
+   `report --pair`.
 
-> Platform note: the SMP capture (#4) and the fine-grained address type require
-> **Linux/BlueZ**; the raw AD structures (#5) depend on low-level access.
+> Platform note: the SMP capture (#4) needs **Linux + sudo** (btmon). The
+> advertising decode and address classification work on all platforms, though
+> BlueZ surfaces a bit more (AdvertisingFlags / AddressType).
 
 > CTF guard-rail: all development is tested on **non-challenge** handles
 > (`0x29`, `0x2b`) or read-only (`recon`/`info`/`listen`/`audit passive|active|gatt`).

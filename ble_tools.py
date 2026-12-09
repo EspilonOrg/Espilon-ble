@@ -412,6 +412,51 @@ def set_mac(iface, new_mac):
 
 # ----------------------------------------------------------------- recon
 
+def decode_ibeacon(company_id, data):
+    """Apple iBeacon in manufacturer data (company 0x004C): payload 0x02 0x15 +
+    16-byte proximity UUID + 2-byte major + 2-byte minor + 1-byte measured TX
+    power (signed). Returns a readable string, or None if it is not an iBeacon."""
+    b = bytes(data)
+    if company_id != 0x004C or len(b) < 23 or b[0] != 0x02 or b[1] != 0x15:
+        return None
+    h = b[2:18].hex()
+    uuid = f"{h[0:8]}-{h[8:12]}-{h[12:16]}-{h[16:20]}-{h[20:32]}"
+    major = int.from_bytes(b[18:20], "big")
+    minor = int.from_bytes(b[20:22], "big")
+    tx = int.from_bytes(b[22:23], "big", signed=True)
+    return f"iBeacon UUID={uuid} major={major} minor={minor} TX@1m={tx} dBm"
+
+
+_EDDYSTONE_URL_SCHEMES = {0x00: "http://www.", 0x01: "https://www.",
+                         0x02: "http://", 0x03: "https://"}
+_EDDYSTONE_URL_EXPANSIONS = {0x00: ".com/", 0x01: ".org/", 0x02: ".edu/", 0x03: ".net/",
+                            0x04: ".info/", 0x05: ".biz/", 0x06: ".gov/", 0x07: ".com",
+                            0x08: ".org", 0x09: ".edu", 0x0a: ".net", 0x0b: ".info",
+                            0x0c: ".biz", 0x0d: ".gov"}
+
+
+def decode_eddystone(data):
+    """Eddystone frame in service data for UUID 0xFEAA: UID, URL or TLM.
+    Returns a readable string, or None if the frame type is not recognized."""
+    b = bytes(data)
+    if not b:
+        return None
+    ftype = b[0]
+    if ftype == 0x00 and len(b) >= 18:          # UID
+        return f"Eddystone-UID namespace={b[2:12].hex()} instance={b[12:18].hex()}"
+    if ftype == 0x10 and len(b) >= 3:           # URL
+        tx = int.from_bytes(b[1:2], "big", signed=True)
+        url = _EDDYSTONE_URL_SCHEMES.get(b[2], "")
+        for c in b[3:]:
+            url += _EDDYSTONE_URL_EXPANSIONS.get(c, chr(c) if 0x20 <= c < 0x7f else f"\\x{c:02x}")
+        return f"Eddystone-URL {url} (TX@0m={tx} dBm)"
+    if ftype == 0x20 and len(b) >= 6:           # TLM (unencrypted)
+        vbatt = int.from_bytes(b[2:4], "big")
+        temp = int.from_bytes(b[4:6], "big", signed=True) / 256
+        return f"Eddystone-TLM battery={vbatt} mV temp={temp:.1f} C"
+    return None
+
+
 def _adv_details(adv):
     """Platform-dependent info: flags, address type, connectable,
     appearance (when the stack exposes them)."""
@@ -565,9 +610,13 @@ async def scan_ble(mac, timeout, hide_unknown=False, full=False, adapter_kw=None
         else:
             print("Service UUIDs : -")
         for cid, data in e["manufacturer_data"].items():
-            print(f"Manufacturer 0x{cid:04x} ({company_name(cid)}) : {bytes(data).hex()}")
+            ib = decode_ibeacon(cid, data)
+            print(f"Manufacturer 0x{cid:04x} ({company_name(cid)}) : {bytes(data).hex()}"
+                  + (f"\n  → {ib}" if ib else ""))
         for uuid, data in e["service_data"].items():
-            print(f"Service data {uuid} : {fmt_value(data)}")
+            eddy = decode_eddystone(data) if str(uuid).lower().startswith("0000feaa") else None
+            print(f"Service data {uuid_label(uuid)} : {fmt_value(data)}"
+                  + (f"\n  → {eddy}" if eddy else ""))
         return
     print(f"{mac} not found during the scan.")
 

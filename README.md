@@ -295,10 +295,16 @@ The AD structures are decoded:
 - **Address type**: `public` (IEEE/OUI assigned) or `random`, with its
   subtype inferred from the 2 most significant bits - **static**, **resolvable
   (RPA)** or **non-resolvable (NRPA)**.
+- **Flags** (AD type `0x01`) and **TX power** (`0x0A`) when advertised.
 - **Appearance** (AD type `0x19`): decoded into a readable category (phone,
   watch, heart rate sensor...) when the device advertises it.
 - **Service UUIDs** grouped by width: **16 / 32 / 128 bits** (proprietary
   128-bit UUIDs shown in full).
+- **Service data** (`0x16/0x20/0x21`): the service UUID is named, and common
+  frames are decoded - **Eddystone** (`0xFEAA`: URL / UID / TLM).
+- **Manufacturer data** (`0xFF`): the Company ID is resolved to a vendor name
+  (see below), and an **Apple iBeacon** (`0x004C`) is decoded (proximity UUID,
+  major, minor, measured TX power).
 
 The name displayed here is the one **advertised** in the advertising. It may
 differ from the *Device Name* exposed in the GATT server (characteristic
@@ -310,8 +316,11 @@ Samsung, Microsoft, Espressif, Google...); an ID not in the table is marked
 `unknown` rather than guessed:
 
 ```
-Manufacturer 0x004c (Apple, Inc.) : 1006411da6d49d68
+Manufacturer 0x004c (Apple, Inc.) : 02150102030405060708090a0b0c0d0e0f1000010002c5
+  → iBeacon UUID=01020304-0506-0708-090a-0b0c0d0e0f10 major=1 minor=2 TX@1m=-59 dBm
 Manufacturer 0x05a7 (unknown) : 3c3b5810f0863092eb
+Service data 0xfeaa Google : 100003657370
+  → Eddystone-URL https://esp (TX@0m=0 dBm)
 ```
 
 The same resolution appears in the *Device* section of [`report`](#report-consolidated-report).
