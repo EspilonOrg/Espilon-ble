@@ -24,8 +24,8 @@ Priorities: **P1** core of the audit · **P2** convenience/depth · **P3** advan
 | **Full AD structure decoding** (flags, UUIDs 16/32/128, service data, appearance, tx power) | ✅ | `recon <mac>` (+ iBeacon / Eddystone content decode) |
 | **Address type** (public / random static / RPA / non-resolvable) | ✅ | `recon` via `classify_address` (2 MSBs → static/RPA/NRPA) |
 | **Company ID** lookup (manufacturer data) | ✅ | BT SIG table (`recon`/`report`) |
-| Connectable / scannable / directed | ⬜ P2 | PDU flags |
-| **RPA / MAC rotation** (traceability) observed over time | ⬜ P2 | extended scan + correlation |
+| Connectable / scannable / directed | 🟡 P2 | **connectable** done (`recon` column, via `is_connectable`); scannable/directed not exposed by bleak |
+| **RPA / MAC rotation** (traceability) observed over time | ✅ | `recon --watch <s>` (per-advertisement capture → address-type classification, MAC-rotation detection + payload-fingerprint correlation, rotation period) |
 | RSSI over time (proximity) | ⬜ P3 | `recon --watch` |
 
 ## B. GATT enumeration
@@ -72,7 +72,7 @@ Priorities: **P1** core of the audit · **P2** convenience/depth · **P3** advan
 |---|---|---|
 | Subscribe and capture | ✅ | `listen` |
 | Hex + ASCII decoding, timestamping | 🟡 | enrich the display |
-| **Multiple characteristics** in a single session | ⬜ P2 | `listen` several handles |
+| **Multiple characteristics** in a single session | ✅ | `listen <mac> 0xAA 0xBB …` (accepts several handles/UUIDs in one connection) |
 | Frequency stats / file log | ⬜ P3 | `listen --log` |
 
 ## F. Write surface / fuzzing
@@ -101,7 +101,7 @@ Priorities: **P1** core of the audit · **P2** convenience/depth · **P3** advan
 |---|---|---|
 | MAC spoofing for the duration of a command | ✅ | `--spoof-mac` (btmgmt) |
 | Interface selection | ✅ | `--iface hciN` |
-| Analysis of the target's privacy strategy (RPA) | ⬜ P2 | cf. A |
+| Analysis of the target's privacy strategy (RPA) | ✅ | `recon --watch` verdict: TRACEABLE (fixed public, or rotation defeated by a constant payload) / WEAK (static) / OK (RPA/NRPA) |
 
 ## I. Reporting / using the results
 
@@ -160,7 +160,14 @@ To be **orchestrated**, not reimplemented:
    (0x2803). Verified on the BLE CTF: a secondary service (0xFE00/0xFE01) added
    via a second GATT app is **invisible to a classic `info`** (bleak) yet listed
    and decoded by `sudo python3 ble_tools.py audit sweep <mac>`.
-8. **P2 — next**: multi-`listen` (several handles).
+8. ✅ **Privacy / RPA over time** (done) — `recon --watch <s>` observes every
+   advertisement, classifies each device's address type, correlates rotating
+   MACs by payload fingerprint and flags a device whose MAC rotates but whose
+   payload stays identifying (trackable). Verified on the BLE CTF: with a
+   privacy build (RPA, 15s rotation) the ESP is caught under 5 addresses,
+   rotation period ~15s, verdict TRACEABLE (payload constant).
+9. **P2 — remaining**: connection parameters (interval/latency/timeout, G), and
+   the scannable/directed advertising flags (A, limited by bleak).
 
 > Platform note: the SMP capture (#4) needs **Linux + sudo** (btmon). The
 > advertising decode and address classification work on all platforms, though

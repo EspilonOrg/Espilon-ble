@@ -325,6 +325,45 @@ Service data 0xfeaa Google : 100003657370
 
 The same resolution appears in the *Device* section of [`report`](#report-consolidated-report).
 
+#### Privacy watch (`recon --watch`)
+
+`recon --watch <seconds>` observes advertisements **over time** (every event,
+not a deduplicated snapshot) to audit a device's **address privacy** — a real
+BLE tracking concern:
+
+```
+python3 ble_tools.py recon --active --watch 60
+```
+
+Each observed device is classified by **address type** (public / random
+**static** / **RPA** / **NRPA**) and given a verdict:
+
+- **⚠️ TRACEABLE** — a fixed **public** address (no privacy at all), or **an
+  address that rotates but keeps a constant identifying payload** (same name /
+  services / manufacturer data under several addresses): the MAC rotation is
+  *defeated*, the device stays trackable;
+- **🟡 WEAK** — a **static** random address (stable until the device reboots);
+- **✅ OK** — a rotating **RPA**/**NRPA** seen under a single address, or whose
+  payload carries nothing identifying.
+
+Addresses are correlated by a **payload fingerprint** (name + service UUIDs +
+full manufacturer/service data + appearance — everything except the address), so
+the rotating MACs of one device collapse into a single identity, and the median
+**rotation period** is reported. Using the *full* payload (not just the company
+id) avoids grouping unrelated devices of the same vendor.
+
+```
+╭────────┬───────┬───────────┬──────────┬──────┬──────────────╮
+│ Name   │ #Addr │ Addr type │ Rotation │ Seen │ Privacy      │
+├────────┼───────┼───────────┼──────────┼──────┼──────────────┤
+│ BLECTF │     5 │ rpa       │ ~15s     │ 60s  │ ⚠️ TRACEABLE │
+╰────────┴───────┴───────────┴──────────┴──────┴──────────────╯
+⚠️ BLECTF — the MAC rotates but the advertising payload is constant
+   (name/services identify it) — rotation defeated, device trackable
+```
+
+(bleak only; a passive watch needs BlueZ experimental mode, so use `--active`.)
+
 ---
 
 ### info: list services and characteristics

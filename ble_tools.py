@@ -28,6 +28,7 @@ guesses, flagged as such.
 import argparse
 import asyncio
 import contextlib
+import hashlib
 import html
 import json
 import os
@@ -581,6 +582,171 @@ async def scan_bleak(timeout, adapter_kw=None, passive=False):
             "service_data": dict(adv.service_data),
         })
     return entries
+
+
+# ----- privacy / RPA observation over time (recon --watch) -----
+
+def _addr_kind(classified):
+    """classify_address(...) text -> short kind: public / static / rpa / nrpa / ?."""
+    s = str(classified).lower()
+    if s.startswith("public"):
+        return "public"
+    if "resolvable (rpa)" in s:
+        return "rpa"
+    if "non-resolvable" in s:
+        return "nrpa"
+    if "static" in s:
+        return "static"
+    return "?"
+
+
+def _adv_fingerprint(entry):
+    """Identifying fingerprint of an advertisement payload — everything EXCEPT
+    the address: local name, service UUIDs, FULL manufacturer data (company id +
+    bytes), FULL service data (uuid + bytes) and appearance. Two DIFFERENT
+    addresses sharing this fingerprint carry the EXACT same payload, so they are
+    almost certainly one device rotating its MAC while keeping an identifying
+    payload (a real privacy weakness). Using the full bytes (not just company
+    ids) is deliberate: it avoids grouping unrelated devices of the same vendor
+    (e.g. every nearby iPhone shares Apple's 0x004C). Returns a short hex digest,
+    or None when the payload carries nothing identifying."""
+    name = entry.get("name") or ""
+    svcs = ",".join(sorted(str(u).lower() for u in (entry.get("service_uuids") or [])))
+    md = ",".join(f"{cid:04x}:{bytes(d).hex()}"
+                  for cid, d in sorted((entry.get("manufacturer_data") or {}).items()))
+    sd = ",".join(f"{str(u).lower()}:{bytes(v).hex()}"
+                  for u, v in sorted((entry.get("service_data") or {}).items(), key=lambda x: str(x[0])))
+    appearance = entry.get("appearance")
+    if not any([name, svcs, md, sd]):   # nothing identifying in the payload
+        return None
+    blob = "|".join([name, svcs, md, sd, str(appearance)])
+    return hashlib.sha1(blob.encode("utf-8", "replace")).hexdigest()[:12]
+
+
+def _rotation_interval(addrs):
+    """Median seconds between the first appearance of consecutive addresses of a
+    group (a rough rotation period), or None if fewer than 2 addresses."""
+    firsts = sorted(a["first"] for a in addrs)
+    if len(firsts) < 2:
+        return None
+    gaps = [b - a for a, b in zip(firsts, firsts[1:])]
+    gaps.sort()
+    mid = len(gaps) // 2
+    return gaps[mid] if len(gaps) % 2 else (gaps[mid - 1] + gaps[mid]) / 2
+
+
+def _privacy_verdict(addrs):
+    """Privacy verdict for a group of addresses sharing one payload fingerprint
+    (or a single address). addrs: list of {address, kind, first, last, count}.
+    Returns (level, message). level: TRACEABLE / WEAK / OK."""
+    kinds = {a["kind"] for a in addrs}
+    rotating = len({a["address"] for a in addrs}) > 1
+    if not rotating:
+        kind = next(iter(kinds))
+        return {
+            "public": ("TRACEABLE", "fixed public address — fully traceable, no privacy"),
+            "static": ("WEAK", "static random address — stable until reboot, traceable within a session"),
+            "rpa": ("OK", "resolvable private address (RPA) — rotating type; only one seen in the window"),
+            "nrpa": ("OK", "non-resolvable private address — not reused"),
+        }.get(kind, ("WEAK", f"address type '{kind}' — undetermined privacy"))
+    # several distinct addresses share the SAME identifying payload
+    if kinds <= {"rpa", "nrpa"}:
+        return ("TRACEABLE", "the MAC rotates but the advertising payload is constant "
+                "(name/services/company identify it) — rotation defeated, device trackable")
+    if kinds & {"public", "static"}:
+        return ("TRACEABLE", "multiple addresses incl. a fixed/static one with the same payload — traceable")
+    return ("WEAK", "multiple addresses with the same payload — partial privacy")
+
+
+async def recon_watch(duration, adapter_kw=None, passive=False):
+    """Observe advertisements over `duration` seconds (every event, not the
+    deduplicated discover()) to study address privacy: capture each advertising
+    event with its address, type, payload fingerprint and timing. Returns
+    (records, nb_events, duration). Each record: address, addr_type, kind, first,
+    last, count, rssi, fp, name, entry."""
+    kwargs = dict(adapter_kw or {})
+    mode = "passive" if passive else "active"
+    if passive and IS_LINUX:
+        bluez = dict(kwargs.get("bluez") or {})
+        bluez["or_patterns"] = _passive_or_patterns()
+        kwargs["bluez"] = bluez
+    seen, events = {}, 0
+
+    def cb(dev, adv):
+        nonlocal events
+        events += 1
+        now = time.monotonic()
+        addr = dev.address.upper()
+        _flags, addr_type, _conn, appearance = _adv_details(adv)
+        entry = {"name": adv.local_name or dev.name,
+                 "service_uuids": list(adv.service_uuids),
+                 "manufacturer_data": dict(adv.manufacturer_data),
+                 "service_data": dict(adv.service_data),
+                 "appearance": appearance}
+        fp = _adv_fingerprint(entry)
+        rec = seen.get(addr)
+        if rec is None:
+            seen[addr] = {"address": addr, "addr_type": addr_type,
+                          "kind": _addr_kind(classify_address(addr, addr_type)),
+                          "first": now, "last": now, "count": 1, "rssi": adv.rssi,
+                          "fp": fp, "name": entry["name"], "entry": entry}
+        else:
+            rec["last"], rec["count"], rec["rssi"] = now, rec["count"] + 1, adv.rssi
+            if rec["fp"] is None:
+                rec["fp"] = fp
+            if not rec["name"] and entry["name"]:
+                rec["name"] = entry["name"]
+    scanner = BleakScanner(detection_callback=cb, scanning_mode=mode, **kwargs)
+    await scanner.start()
+    try:
+        await asyncio.sleep(duration)
+    finally:
+        await scanner.stop()
+    return list(seen.values()), events, duration
+
+
+def _watch_groups(records):
+    """Group observed addresses by payload fingerprint (so rotating MACs of one
+    device collapse into one identity). Returns a list of groups (each a list of
+    records), most-addresses first. Addresses with no fingerprint stay alone."""
+    groups = {}
+    singletons = []
+    for r in records:
+        if r["fp"] is None:
+            singletons.append([r])
+        else:
+            groups.setdefault(r["fp"], []).append(r)
+    out = list(groups.values()) + singletons
+    out.sort(key=lambda g: (-len({r["address"] for r in g}), -sum(r["count"] for r in g)))
+    return out
+
+
+def _watch_print(records, events, duration):
+    print(f"privacy watch: {duration:.0f}s, {events} advertisement(s) from "
+          f"{len(records)} address(es).\n")
+    groups = _watch_groups(records)
+    rows, flags = [], []
+    for g in groups:
+        addrs = sorted({r["address"] for r in g})
+        kind = "/".join(sorted({r["kind"] for r in g}))
+        name = next((r["name"] for r in g if r["name"]), "") or "—"
+        level, msg = _privacy_verdict(g)
+        span = max(r["last"] for r in g) - min(r["first"] for r in g)
+        interval = _rotation_interval(g) if len(addrs) > 1 else None
+        rot = f"~{interval:.0f}s" if interval else ("—" if len(addrs) == 1 else "?")
+        badge = {"TRACEABLE": "⚠️ TRACEABLE", "WEAK": "🟡 WEAK", "OK": "✅ OK"}[level]
+        rows.append([name[:18], f"{len(addrs)}", kind, rot, f"{span:.0f}s", badge])
+        if level == "TRACEABLE":
+            flags.append((name, addrs, msg))
+    print(tabulate(rows, headers=["Name", "#Addr", "Addr type", "Rotation", "Seen", "Privacy"],
+                   tablefmt="rounded_grid") if rows else "No advertisement captured.")
+    for name, addrs, msg in flags:
+        print(f"\n⚠️ {name or '(unnamed)'} — {msg}")
+        if len(addrs) > 1:
+            print("     addresses: " + ", ".join(addrs[:6]) + (" …" if len(addrs) > 6 else ""))
+    print("\nRotation = median gap between new addresses sharing one payload "
+          "fingerprint; a device that rotates its MAC but keeps a constant "
+          "identifying payload is still trackable.")
 
 
 async def scan_ble(mac, timeout, hide_unknown=False, full=False, adapter_kw=None, backend="bleak",
@@ -3488,6 +3654,11 @@ def build_parser():
     scan_p.add_argument("--active", action="store_true",
                         help="Active scan (emits SCAN_REQ); by default the scan is passive (pure listening). "
                              "Useful if the full name only arrives in the SCAN_RSP. bleak only.")
+    scan_p.add_argument("--watch", type=float, default=0, metavar="SECONDS",
+                        help="Privacy watch: observe advertisements for SECONDS and study address "
+                             "privacy — classifies each device (public/static/RPA/NRPA), detects MAC "
+                             "rotation, and flags a device whose MAC rotates but whose payload stays "
+                             "identifying (trackable). bleak only.")
 
     info_p = sub.add_parser("info", help="Show the services and characteristics")
     info_p.add_argument("mac")
@@ -3566,6 +3737,15 @@ async def main(args):
     adapter_kw = {"bluez": {"adapter": f"hci{args.iface}"}} if IS_LINUX else {}
 
     if args.command == "recon":
+        if getattr(args, "watch", 0):
+            if args.backend != "bleak":
+                print("[ERROR] --watch needs the bleak backend (per-advertisement callback).")
+                sys.exit(1)
+            print(f"Privacy watch ({'passive' if not args.active else 'active'} scan, "
+                  f"{args.watch:.0f}s)… Ctrl-C to stop early.")
+            records, events, dur = await recon_watch(args.watch, adapter_kw, passive=not args.active)
+            _watch_print(records, events, dur)
+            return
         await scan_ble(args.mac, args.timeout, args.hide_unknown, args.full, adapter_kw,
                        backend=args.backend, iface=args.iface, passive=not args.active)
         return

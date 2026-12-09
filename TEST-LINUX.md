@@ -41,6 +41,11 @@ Reference target: BLE CTF ESP32 — MAC `AC:EB:E6:DA:26:8A`, name `BLECTF_268A`.
       *(hardware-validated 2026-12-01: address type classified as "public", UUID
       0x00ff filed under 16 bits, tx power -21 dBm; random/appearance/32-128
       bit branches covered by unit tests)*
+- [x] `python ble_tools.py recon --active --watch 60` → privacy watch: the ESP
+      (fixed public address) is flagged ⚠️ TRACEABLE; nearby devices classified
+      RPA/NRPA/static. *(hardware-validated: with a privacy build of the BLE CTF
+      — RPA, 15s rotation — the ESP was caught under 5 addresses, rotation ~15s,
+      correlated by payload fingerprint, verdict TRACEABLE "payload constant")*
 - [x] `python ble_tools.py info AC:EB:E6:DA:26:8A` → GATT table (services, chars, props)
       *(hardware-validated 2026-12-01; fixes a `tabulate` crash under tabulate 0.9.0)*
 - [x] `python ble_tools.py read AC:EB:E6:DA:26:8A 0x29` → reads the score
