@@ -1454,7 +1454,47 @@ async def _probe_read_descriptor(client, desc):
         return {"ok": False, **classify_att(e, "read")}
 
 
-async def _audit_descriptors(client, chars, hide_user_desc=False):
+async def _probe_write_descriptor(client, desc, payload):
+    """Probe-write a descriptor (rewrites the value read = least destructive)."""
+    try:
+        await client.write_gatt_descriptor(desc.handle, payload)
+        return {"ok": True, "value": payload}
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, **classify_att(e, "write")}
+
+
+def _desc_verdict(r, w):
+    """Security-first verdict for a descriptor: 🔒 protected / ⚠️ in the clear / error."""
+    for res in (r, w):
+        if res and not res["ok"] and res.get("category") == "secure":
+            return "secure", f"🔒 protected — {res['name']}"
+    out = []
+    if r and r["ok"]:
+        out.append("readable in the clear")
+    if w and w["ok"]:
+        out.append("WRITABLE in the clear")
+    if out:
+        return "open", "⚠️ " + " + ".join(out)
+    notes = []
+    for lbl, res in (("read", r), ("write", w)):
+        if res and not res["ok"] and res.get("code") is not None:
+            notes.append(f"{lbl}: {res['name']}")
+        elif res and not res["ok"]:
+            notes.append(f"{lbl}: error")
+    return "none", ", ".join(notes) or "—"
+
+
+def _desc_write_probe_eligible(char, desc):
+    """Writable descriptors worth a write probe: the CCCD (0x2902, the subscribe
+    gate — 'can I enable notifications without pairing?') and the User Description
+    (0x2901) when the characteristic announces writable-auxiliaries."""
+    s = _desc_short(desc.uuid)
+    if s == "2902":
+        return True
+    return s == "2901" and "writable-auxiliaries" in set(char.properties)
+
+
+async def _audit_descriptors(client, chars, hide_user_desc=False, probe_write=False):
     """Enumerates and reads (read only) the descriptors of each characteristic.
     Decodes CCCD / User Description / Presentation Format / Extended Properties.
     Returns (rows, records). Values are always displayed (regardless of
@@ -1475,7 +1515,7 @@ async def _audit_descriptors(client, chars, hide_user_desc=False):
         # anomaly: X bit announced in the declaration but 0x2900 descriptor absent
         if announces_x and not has_2900:
             note = "⚠ 'extended-properties' (X) bit announced, but no 0x2900 descriptor"
-            rows.append([pending, "—", "0x2900 (expected)", "✗ absent", note])
+            rows.append([pending, "—", "0x2900 (expected)", "✗ absent", note, "—"])
             pending = ""
             records.append({"char_handle": char.handle, "char_uuid": str(char.uuid),
                             "char_name": char_name, "handle": None,
@@ -1504,14 +1544,23 @@ async def _audit_descriptors(client, chars, hide_user_desc=False):
             else:
                 decoded = "—"
                 access = _probe_cell(r, False)
+            # Write probe (least destructive: rewrites the value read) on writable
+            # descriptors — tests e.g. "can I enable notifications (CCCD) unpaired?".
+            w = None
+            if probe_write and r["ok"] and _desc_write_probe_eligible(char, desc):
+                w = await _probe_write_descriptor(client, desc, r["value"])
+            sev, verdict = _desc_verdict(r, w)
             rows.append([pending, f"0x{desc.handle:04x}",
-                         uuid_label(desc.uuid), access, decoded])
+                         uuid_label(desc.uuid), access, decoded, verdict])
             pending = ""
             rec = {"char_handle": char.handle, "char_uuid": str(char.uuid),
                    "char_name": char_name, "handle": desc.handle,
                    "uuid": str(desc.uuid), "name": uuid_label(desc.uuid),
                    "read": _json_probe(r, not masked),
-                   "decoded": decoded if r["ok"] else None}
+                   "decoded": decoded if r["ok"] else None,
+                   "severity": sev, "verdict": verdict}
+            if w is not None:
+                rec["write"] = _json_probe(w, True)
             if anomaly:
                 rec["anomaly"] = anomaly
             records.append(rec)
@@ -1522,7 +1571,7 @@ def _print_descriptor_table(rows):
     if not rows:
         print("No descriptor on the audited characteristics.")
         return
-    headers = ["Characteristic", "Descr.", "Descriptor", "Read", "Decoded value"]
+    headers = ["Characteristic", "Descr.", "Descriptor", "Read", "Decoded value", "Verdict"]
     tabulate_module.MIN_PADDING = 0
     print(tabulate(rows, headers=headers, tablefmt="rounded_grid"))
     print(f"{len(rows)} row(s) — CCCD, User Description, Presentation Format "
@@ -1552,15 +1601,16 @@ def _print_pair_diff(recs_before, recs_after):
 
 # ----- audit by engagement level (escalation scale) -----
 # From least intrusive (nothing emitted) to most intrusive (modifies the device).
-AUDIT_LEVELS = ["passive", "active", "gatt", "sweep", "pairing", "write"]
-_AUDIT_TOUT = ["passive", "active", "gatt", "pairing"]  # 'all' = bleak observation, no writing (sweep stays explicit: bluepy)
-_AUDIT_CONN = {"gatt", "sweep", "pairing", "write"}  # levels requiring a connection
+AUDIT_LEVELS = ["passive", "active", "gatt", "descriptors", "sweep", "pairing", "write"]
+_AUDIT_TOUT = ["passive", "active", "gatt", "descriptors", "pairing"]  # 'all' = bleak observation, no writing (sweep stays explicit: bluepy)
+_AUDIT_CONN = {"gatt", "descriptors", "sweep", "pairing", "write"}  # levels requiring a connection
 _AUDIT_SCAN = {"passive", "active"}                  # levels without a connection
 
 _AUDIT_BANNERS = {
     "passive": "🟢 PASSIVE — advertising listening (no packet emitted)",
     "active": "🟡 ACTIVE — active scan (SCAN_REQ emitted, no connection)",
     "gatt": "⚡ GATT — connection + reading the characteristics (visible to the device)",
+    "descriptors": "🔎 DESCRIPTORS — read & decode descriptors (CCCD, user desc, ...) with a verdict",
     "sweep": "🔍 SWEEP — raw ATT sweep by handle: reveals hidden attributes (bluepy)",
     "pairing": "🔐 PAIRING — SMP pairing then re-audit (what the encrypted link unlocks)",
     "write": "✍️  WRITE — scoped write probe (modifies the device)",
@@ -1756,6 +1806,15 @@ async def _audit_connected(client, args, levels):
                 print("\n── descriptors ──")
                 _print_descriptor_table(drows)
 
+    if "descriptors" in levels:
+        _audit_banner("descriptors", as_json)
+        drows, drecords = await _audit_descriptors(
+            client, chars, getattr(args, "hide_user_desc", False))
+        if as_json:
+            results["descriptors"] = drecords
+        else:
+            _print_descriptor_table(drows)
+
     if "sweep" in levels:
         _audit_banner("sweep", as_json)
         if args.backend != "bluepy":
@@ -1860,6 +1919,14 @@ async def _audit_connected(client, args, levels):
                 results["write"] = records
             else:
                 _print_audit_table(rows, records, True)
+            if getattr(args, "descriptors", False):
+                drows, drecords = await _audit_descriptors(
+                    client, chars, getattr(args, "hide_user_desc", False), probe_write=True)
+                if as_json:
+                    results["write_descriptors"] = drecords
+                else:
+                    print("\n── descriptors (write probe: e.g. CCCD subscribe) ──")
+                    _print_descriptor_table(drows)
 
     if as_json:
         print(json.dumps(results, indent=2, ensure_ascii=False))
@@ -2999,7 +3066,7 @@ def add_audit_levels(p):
                    help="Audit level(s) — from least to most intrusive: "
                         + " · ".join(AUDIT_LEVELS) + " · all. "
                         "Comma-separated list (e.g. passive,gatt). "
-                        "'all' = passive,active,gatt,pairing (writing stays explicit).")
+                        "'all' = passive,active,gatt,descriptors,pairing (writing stays explicit).")
 
 
 def add_audit_args(p):

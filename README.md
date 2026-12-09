@@ -638,6 +638,7 @@ python ble_tools.py audit passive AC:EB:E6:DA:26:8A      (listen to advertising 
 python ble_tools.py audit active AC:EB:E6:DA:26:8A       (active SCAN_REQ scan - no connection)
 python ble_tools.py audit gatt AC:EB:E6:DA:26:8A        (connection + reading of the characteristics)
 python ble_tools.py audit gatt AC:EB:E6:DA:26:8A --descriptors   (+ descriptors: CCCD, user desc, presentation format...)
+python ble_tools.py audit descriptors AC:EB:E6:DA:26:8A   (descriptors as a level: read + decode + verdict)
 python ble_tools.py audit gatt AC:EB:E6:DA:26:8A 0x29 0x2b   (only these handles)
 python ble_tools.py audit pairing AC:EB:E6:DA:26:8A   (audit → SMP pairing → re-audit)
 sudo python ble_tools.py audit pairing AC:EB:E6:DA:26:8A --smp   (+ SMP capture via btmon: method, SC/Legacy, key size; btmon requires root)
@@ -652,11 +653,12 @@ python ble_tools.py audit gatt AC:EB:E6:DA:26:8A --json > report.json
 | `passive` | 🟢 no packet transmitted | listens to the advertising alone (like `recon`) |
 | `active` | 🟡 `SCAN_REQ` transmitted | active scan, triggers `SCAN_RSP`, **no connection** |
 | `gatt` | ⚡ visible connection | connects (`CONNECT_IND`) and reads the characteristics |
+| `descriptors` | ⚡ visible connection | reads & decodes each characteristic's descriptors (CCCD, user desc, presentation format, extended properties) with a per-descriptor security verdict |
 | `sweep` | 🔍 raw ATT sweep | reads each handle by force → reveals **hidden** attributes (bluepy auto; cf. [dedicated section](#audit-sweep-enumeration-by-handle-sweeping)) |
 | `pairing` | 🔐 SMP | audits, **pairs**, re-audits, shows what the encrypted link unlocks |
 | `write` | ✍️ modifies the device | bracketed write probe (rewrites the value read) |
 
-`all` = `passive,active,gatt,pairing` (the **write** always stays explicitly
+`all` = `passive,active,gatt,descriptors,pairing` (the **write** always stays explicitly
 requested). The levels without a connection (`passive`/`active`) and those that
 require one (`gatt`/`pairing`/`write`) can be mixed: a single
 connection is opened, and only if a connected level is requested - `audit
@@ -697,7 +699,7 @@ characteristics, only writes if you provide `--probe-data`.
 | `--write-all` | Force the `write` level on **all** characteristics (dangerous) |
 | `-t, --timeout` | Scan duration for the `passive`/`active` levels (default: 8 s) |
 | `--values` | Display the values read (by default, only access and size) |
-| `--descriptors` | `gatt` level: also audit each characteristic's **descriptors** |
+| `--descriptors` | With `gatt`: also audit the **descriptors** (same as the standalone `descriptors` level). With `write`: also **probe-write** writable descriptors (e.g. CCCD `0x2902`: "can I subscribe without pairing?"), rewriting the value read. |
 | `--smp` | `pairing` level: capture the **SMP** via `btmon` (Linux + `sudo`) |
 | `--pair` | Pair (SMP) first (NoInputNoOutput agent), then unpair, so link-encrypted characteristics are reachable. Used internally by `audit pairing`'s after-pass; also usable directly, e.g. `audit gatt --pair`. |
 | `--json` | JSON output per level (banners and `[INFO]` go to stderr) |

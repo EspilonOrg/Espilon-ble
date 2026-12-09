@@ -45,7 +45,7 @@ Priorities: **P1** core of the audit · **P2** convenience/depth · **P3** advan
 | Actual read per char + classification | ✅ | `audit gatt` |
 | ATT error mapping (0x02/03/05/08/0c/0f) | ✅ | `audit gatt` |
 | JSON output | ✅ | `audit gatt --json` |
-| **Audit at the descriptor level** (not just chars) | 🟡 | `audit gatt --descriptors` (enumerates, reads & decodes; lighter verdict than chars) |
+| **Audit at the descriptor level** (not just chars) | ✅ | `audit descriptors` level (read + decode + per-descriptor verdict) + CCCD write probe under the `write` level |
 | **Write probe** with guard-rails (handle guard-rails) | ✅ | `audit write` (handles mandatory, `--write-all` to force) |
 | Distinguish **authentication vs encryption vs authorization** in the verdict | 🟡 | refine the wording per ATT code |
 | **Diff/baseline** between two audits (regression, before/after firmware) | ✅ | `report --diff baseline.json` (exit 2 on diff) |
@@ -148,11 +148,13 @@ To be **orchestrated**, not reimplemented:
 5. ✅ **AD structure decoding + address type** (done) — `recon <mac>` decodes
    flags, 16/32/128-bit service UUIDs, service data (incl. **Eddystone**),
    manufacturer data (incl. Apple **iBeacon**), appearance and TX power, and
-   classifies the address (public / random **static / RPA / NRPA**). **No ⬜ P1
-   items remain** — only 🟡 (descriptor-level verdict) and P2/P3 below.
-6. **P2 — next**: a per-descriptor access verdict (finish the descriptor-level
-   audit), multi-`listen`, `brute` length boundaries, `report --format html`,
-   `report --pair`.
+   classifies the address (public / random **static / RPA / NRPA**).
+6. ✅ **Descriptor-level audit** (done) — standalone `audit descriptors` level:
+   reads & decodes each descriptor with a per-descriptor security verdict, plus a
+   CCCD write probe ("subscribe without pairing?") under the `write` level.
+   **→ No ⬜ or 🟡 P1 items remain.**
+7. **P2 — next**: multi-`listen` (several handles), `brute` length boundaries,
+   `report --format html`, `report --pair`, included/secondary services.
 
 > Platform note: the SMP capture (#4) needs **Linux + sudo** (btmon). The
 > advertising decode and address classification work on all platforms, though
