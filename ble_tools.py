@@ -1732,45 +1732,67 @@ async def _audit_connected(client, args, levels):
             if not as_json:
                 _print_audit_table(rows_b, recs_b, False, final_note=False)
                 print("\n── pairing ──")
-            if getattr(args, "smp", False):
-                smp = await _capture_smp(
-                    args.iface, pair(client, backend=args.backend, suggest_reaudit=False))
-            else:
-                smp = None
-                await pair(client, backend=args.backend, suggest_reaudit=False)
+            # Re-audit the "after" state in a SEPARATE PROCESS. bleak shares one D-Bus
+            # manager per process, and the before-pass (reading protected chars drops
+            # the link) poisons it, so an in-process re-pair cannot re-encrypt. A fresh
+            # process that pairs first ('audit gatt --pair', the reliable 'read --pair'
+            # pattern) does reach the now-unlocked characteristics; we read back its
+            # JSON for the diff. The local connection is closed first.
+            with contextlib.suppress(Exception):
+                await client.disconnect()
+            # The before-pass churns bluetoothd (reading protected chars unpaired
+            # triggers failed on-demand pairings). Make BlueZ forget the device so the
+            # subprocess re-discovers it clean, then pairs.
+            await _bluez_remove_device(args.mac, args.iface)
+            smp = None
+            pair_result = {}
+            recs_a = None
+            sub_cmd = [sys.executable, os.path.abspath(__file__),
+                       "--iface", str(args.iface), "--backend", args.backend,
+                       "audit", "gatt", args.mac, "--json", "--pair"]
+            if args.values:
+                sub_cmd.append("--values")
+
+            async def _after_in_subprocess():
+                proc = await asyncio.create_subprocess_exec(
+                    *sub_cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+                stdout, _ = await proc.communicate()
+                return stdout
+
+            try:
+                if getattr(args, "smp", False):
+                    box = {}
+                    async def _run_capture():
+                        box["out"] = await _after_in_subprocess()
+                    smp = await _capture_smp(args.iface, _run_capture())
+                    raw = box.get("out", b"")
+                else:
+                    raw = await _after_in_subprocess()
+                text = raw.decode("utf-8", "replace")
+                start = text.find("{")  # skip the subprocess's leading [INFO]/banner lines
+                if start >= 0:
+                    # raw_decode parses just the JSON object and ignores the trailing
+                    # '-- removing the temporary bond --' / unpair lines after it.
+                    obj, _ = json.JSONDecoder().raw_decode(text[start:])
+                    recs_a = obj.get("gatt")
+            except Exception as e:  # noqa: BLE001
+                print(f"[INFO] Re-audit after pairing (subprocess) failed: {e}",
+                      file=sys.stderr if as_json else sys.stdout)
             if smp is not None and not as_json:
                 print("\n── SMP (btmon) ──")
                 for ln in _smp_summary(smp):
                     print(f"  {ln}")
-            pair_result = {}
-            # Reconnect fresh after pairing: on BlueZ the encrypted link is
-            # (re)established on the NEXT connection from the stored bond — that is
-            # what makes the previously-protected characteristics readable. Reusing
-            # the pairing connection often stays unencrypted (empty diff).
-            with contextlib.suppress(Exception):
-                await client.disconnect()
-            reconnected = await _reconnect(client)
-            if not reconnected:
-                print("[INFO] Could not reconnect after pairing: re-audit impossible.",
-                      file=sys.stderr if as_json else sys.stdout)
-            else:
-                # Re-resolve: after a reconnect the services are a fresh collection.
-                chars_after = _resolve_audit_chars(client, args.handles, args.uuid, as_json)
-                if not as_json:
-                    print("\n── audit after pairing ──")
-                # On the bonded link, reads trigger on-demand encryption; a still-MITM
-                # characteristic errors (or times out via _probe_read) without hanging.
-                rows_a, recs_a = await _audit_pass(client, chars_after, False, None, args.values,
-                                                   reconnect_on_drop=True)
-                if as_json:
+            if recs_a is not None and not as_json:
+                print("\n── after pairing (re-audited in a fresh session) ──")
+                _print_pair_diff(recs_b, recs_a)
+                if smp is None:
+                    print(_SMP_NOTE)
+            elif recs_a is None and not as_json:
+                print("[INFO] Could not re-audit after pairing.")
+            if as_json:
+                if recs_a is not None:
                     opened = [r["handle"] for r in _pair_opened(recs_b, recs_a)]
                     pair_result = {"before": recs_b, "after": recs_a, "unblocked": opened}
-                else:
-                    _print_audit_table(rows_a, recs_a, False, final_note=False)
-                    _print_pair_diff(recs_b, recs_a)
-                    if smp is None:
-                        print(_SMP_NOTE)
-            if as_json:
                 if smp is not None:
                     pair_result["smp"] = smp
                 results["pairing"] = pair_result
@@ -1950,6 +1972,36 @@ def _maybe_stale_bond_hint(args, exc):
               f"{mac}. This is usually a STALE bond: the peripheral was reset and cleared "
               f"its keys, so the two sides no longer match. Clear it and retry:\n"
               f"         python3 ble_tools.py unpair {mac}")
+
+
+async def _bluez_remove_device(address, iface="0"):
+    """Adapter1.RemoveDevice: make BlueZ fully forget the device (clears the bond and
+    cached GATT/security state), so the next connection re-discovers it clean. Used to
+    reset a bluetoothd state churned by reading protected characteristics unpaired
+    (which triggers failed on-demand pairings). Linux only, best effort."""
+    if not IS_LINUX:
+        return
+    try:
+        from dbus_fast.aio import MessageBus
+        from dbus_fast import BusType
+    except Exception:
+        return
+    adapter = re.sub(r"\D", "", str(iface)) or "0"
+    apath = f"/org/bluez/hci{adapter}"
+    dpath = f"{apath}/dev_" + address.upper().replace(":", "_")
+    bus = None
+    try:
+        bus = await MessageBus(bus_type=BusType.SYSTEM).connect()
+        intro = await bus.introspect("org.bluez", apath)
+        ad = bus.get_proxy_object("org.bluez", apath, intro).get_interface("org.bluez.Adapter1")
+        with contextlib.suppress(Exception):
+            await ad.call_remove_device(dpath)
+    except Exception:  # noqa: BLE001
+        pass
+    finally:
+        with contextlib.suppress(Exception):
+            if bus is not None:
+                bus.disconnect()
 
 
 async def _bluez_free_held_device(address, iface="0"):
@@ -2912,6 +2964,10 @@ def add_audit_args(p):
     p.add_argument("-r", "--range", type=parse_range, default=None,
                    help="'sweep' level: range of handles to sweep (e.g. 0x0001-0x00ff; default: auto)")
     p.add_argument("--json", action="store_true", help="JSON output (gatt/pairing/write levels)")
+    p.add_argument("--pair", action="store_true",
+                   help="Pair (SMP) first so link-encrypted characteristics are reachable, "
+                        "then unpair at the end (temporary bond; Linux/bleak). Used internally "
+                        "by 'audit pairing' to run its after-pass in a clean session.")
 
 
 def _pkg_version(name):
