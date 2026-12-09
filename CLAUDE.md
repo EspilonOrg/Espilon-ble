@@ -13,3 +13,11 @@ Concrètement, à chaque évolution, vérifier et mettre à jour :
 - les chaînes i18n de `ble_web.html` (clés `en` **et** `fr`) si l'UI web change.
 
 Avant de conclure une tâche : relire ce qui a changé et confirmer que le README reflète le comportement réel (pas l'ancien). En anglais, sans accent dans le code.
+
+## Feuille de route : `AUDIT-COVERAGE.md`
+
+**`AUDIT-COVERAGE.md` est le plan du projet** : la carte de couverture d'un audit BLE (dimensions A→J) avec l'état de chaque capacité (✅ fait · 🟡 partiel · ⬜ à faire · 🔧 besoin matériel) et les priorités P1/P2/P3. C'est là qu'on regarde « ce qu'il reste à faire » et qu'on choisit la prochaine tâche (P1 en premier).
+
+Il fait partie de la doc à tenir à jour (règle ci-dessus) : **dès qu'une capacité avance, mettre à jour sa ligne** (ex. passer ⬜/🟡 → ✅). Ne jamais laisser le plan mentir sur l'état réel du code.
+
+(`TEST-LINUX.md` = checklist de validation matérielle, à cocher quand une capacité est testée sur un vrai appareil.)
