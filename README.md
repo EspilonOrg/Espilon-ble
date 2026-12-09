@@ -326,6 +326,7 @@ characteristic.
 ```
 python ble_tools.py info AC:EB:E6:DA:26:8A
 python ble_tools.py info AC:EB:E6:DA:26:8A -c --desc
+python ble_tools.py info AC:EB:E6:DA:26:8A --pair   # pair first → link-encrypted chars become readable
 ```
 
 | Option | Description |
@@ -333,6 +334,7 @@ python ble_tools.py info AC:EB:E6:DA:26:8A -c --desc
 | `-c`, `--compact` | Compact table, without a separator line between characteristics. |
 | `--desc` | Also display descriptors (CCCD, User Description...). |
 | `--all` | Full 128-bit UUIDs and untruncated values. |
+| `--pair` | **Pair (SMP) first** so link-encrypted characteristics are readable, then **unpair** at the end (temporary bond; Linux/bleak). See [pair / unpair](#pair--unpair-pairing). |
 
 Example (`-c`):
 
@@ -403,6 +405,7 @@ python ble_tools.py read AC:EB:E6:DA:26:8A --uuid 0000ff01-0000-1000-8000-00805f
 python ble_tools.py read AC:EB:E6:DA:26:8A 0x29 -n 1000
 python ble_tools.py read AC:EB:E6:DA:26:8A 0x3b --raw      # raw ATT read: value only
 python ble_tools.py read AC:EB:E6:DA:26:8A 0x3b --raw -v   # + decoding (declaration, CCCD...)
+python ble_tools.py read AC:EB:E6:DA:26:8A --uuid 0000ff21-0000-1000-8000-00805f9b34fb --pair  # pair → read → unpair
 ```
 
 The handle can be the bleak one or the gatttool one, or a descriptor's
@@ -416,6 +419,7 @@ other via the GATT rule (**the value always follows the declaration**,
 | `-n`, `--count N` | Read N times **on the same connection** (default: 1). |
 | `--raw` | **Raw ATT read by handle number** (forces bluepy, Linux). Bypasses GATT discovery: reads *any* handle, **even hidden ones** (those revealed by `audit sweep`). By default, displays **only the value** of the requested handle. ⚠️ The handle must come **before** `--raw` (or via `--hex`) - argparse limitation. |
 | `-v`, `--verbose` | With `--raw`: **decodes the attribute read**. If it is a `0x2803` declaration, displays props/UUID/pointer and **follows the pointer** to also read the value. If it is a **CCCD `0x2902`** (or another descriptor), names it and indicates **which characteristic** it attaches to, decoding the CCCD value. The type (UUID) and the attachment come from the **GATT table** (Find Information): an ATT read never returns anything but the value. |
+| `--pair` | **Pair (SMP) first**, so a characteristic gated behind link encryption becomes readable, then **unpair** at the end (temporary bond; Linux/bleak). Uses the NoInputNoOutput agent — see [pair / unpair](#pair--unpair-pairing). The reliable way to read a protected value. |
 
 By default, `--raw` reads just the value - a hidden handle, for example:
 
@@ -686,6 +690,7 @@ characteristics, only writes if you provide `--probe-data`.
 | `--values` | Display the values read (by default, only access and size) |
 | `--descriptors` | `gatt` level: also audit each characteristic's **descriptors** |
 | `--smp` | `pairing` level: capture the **SMP** via `btmon` (Linux + `sudo`) |
+| `--pair` | Pair (SMP) first (NoInputNoOutput agent), then unpair, so link-encrypted characteristics are reachable. Used internally by `audit pairing`'s after-pass; also usable directly, e.g. `audit gatt --pair`. |
 | `--json` | JSON output per level (banners and `[INFO]` go to stderr) |
 
 With `--descriptors`, the `gatt` level enumerates and reads (read-only) the
@@ -694,6 +699,13 @@ notifications/indications on/off), **User Description** (`0x2901` - text, shown
 only with `--values`), **Presentation Format** (`0x2904` - type, exponent,
 unit) and **Extended Properties** (`0x2900`). In JSON, they appear under the
 `gatt_descriptors` key (the characteristics' `gatt` key stays unchanged).
+
+**`audit pairing` reliability.** The before-pass reads protected characteristics
+while unpaired, which makes the device drop the link and churns the (system-wide)
+BlueZ daemon. So after pairing, `audit pairing` makes BlueZ **forget the device**
+(`RemoveDevice`) and runs the after-pass in a **separate process** that pairs
+first — the same reliable path as `read --pair` — then compares. For a single
+protected value, `read <mac> --uuid <char> --pair` (or `info --pair`) is simpler.
 
 **The SMP pairing mode (`--smp`).** The pairing *mode* (Just Works /
 Passkey / Numeric Comparison, Legacy / LE Secure Connections, key size) is
@@ -729,31 +741,48 @@ to observe the pairing of *other* devices, not your own. The address type
 ### pair / unpair: pairing
 
 ```
-python ble_tools.py audit gatt AC:EB:E6:DA:26:8A    (before: what is accessible in clear)
-python ble_tools.py pair   AC:EB:E6:DA:26:8A        (pair → encrypted link)
-python ble_tools.py audit gatt AC:EB:E6:DA:26:8A    (after: what opens up once paired)
-python ble_tools.py unpair AC:EB:E6:DA:26:8A        (return to the unpaired state)
+python ble_tools.py info AC:EB:E6:DA:26:8A                       (locked: protected chars show [Error])
+python ble_tools.py info AC:EB:E6:DA:26:8A --pair                (pair → read → unpair: what opens up)
+python ble_tools.py read AC:EB:E6:DA:26:8A --uuid <uuid> --pair  (one protected value, reliably)
+python ble_tools.py pair   AC:EB:E6:DA:26:8A                     (create a lasting bond)
+python ble_tools.py unpair AC:EB:E6:DA:26:8A                     (remove the bond)
 ```
 
-`pair` launches **SMP** pairing: the device and the system negotiate the method
-(Just Works / Passkey / LE Secure Connections) and, on success, the link
-becomes encrypted. It is the complement of [`audit`](#audit-escalation-by-level):
-you audit a first time (which characteristics respond `🔒 protected`),
-you pair, then you re-audit to see which ones open up once the link is
-encrypted. `unpair` removes the pairing/bonding and returns to the starting state.
+`pair` launches **SMP** pairing: on success the link becomes encrypted and the
+characteristics gated behind link security become readable. On Linux the tool
+registers a **NoInputNoOutput agent** for the duration, so **Just Works** pairing
+succeeds without a desktop prompt — otherwise BlueZ's default agent drives an
+authenticated flow and pairing fails with `AuthenticationFailed`.
 
-> 💡 **Shortcut.** [`audit pairing`](#audit-escalation-by-level) does these
-> three steps in a single command: audit before, pairing, re-audit after,
-> then the list of characteristics unlocked by the encrypted link. The device
-> **stays paired** at the end - run `unpair` to return to the initial state.
+**The reliable way to see the difference is `--pair` on `read` / `info`.**
+`read <mac> --uuid <char> --pair` and `info <mac> --pair` pair **first**, do the
+read on the encrypted link, then **unpair** at the end (a *temporary* bond — nothing
+lingers). Pairing before any read is exactly what makes a protected characteristic
+readable, so this is the recommended one-shot.
 
+> 💡 **`audit pairing`** runs the full before/after analysis: audit while unpaired
+> (characteristics that answer `🔒 protected`), pair, re-audit, then list what the
+> encrypted link unlocked. To stay reliable it resets BlueZ's view of the device and
+> runs the after-pass in a **fresh process**; `--smp` additionally captures the SMP
+> method (sudo + `btmon`). See [`audit`](#audit-escalation-by-level).
+
+- **Lasting vs temporary.** `pair` creates a **lasting** bond (persists until
+  `unpair`); `--pair` on `read`/`info` is **temporary** (unpaired at the end).
+- **`unpair`** removes the bond and reports the real state
+  (`[OK] Unpaired (bond removed)`). Run it if a later connection fails with
+  `failed to discover services, device disconnected` and a `[HINT]` about a
+  **stale bond**: that happens when the peripheral was reset and cleared its keys
+  while the host kept the old bond — the host and device no longer match, so the
+  device drops the link. The tool prints the exact `unpair` command to run.
+- **Authenticated (MITM) pairing** — Passkey / Numeric Comparison — still needs
+  user interaction (entering a Passkey / confirming a number), which a
+  NoInputNoOutput agent cannot provide; use an interactive `bluetoothctl` agent for
+  those. **Just Works** is the automatic case the tool handles.
 - **Backend.** Pairing goes through **bleak** (default, Windows and Linux). With
   `--backend bluepy`, the tool does not handle it and refers you to `bluetoothctl`.
-- **What the tool does not do.** Entering a code (Passkey), confirming
-  a system prompt or choosing the method remain handled by the OS and
-  the device: the tool launches the pairing and only reports the result
-  (`[OK]`, unconfirmed `[INFO]`, or `[FAIL]`). The exact *mode* negotiated stays,
-  as for the audit, out of bleak's reach (see `btmon` / a sniffer).
+- **The negotiated SMP *mode*** (Just Works / Passkey, LE Secure Connections vs
+  Legacy, key size) stays out of bleak's reach — capture it with
+  `audit pairing --smp` (sudo + `btmon`).
 
 ---
 
