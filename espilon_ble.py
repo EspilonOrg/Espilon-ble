@@ -1241,6 +1241,17 @@ async def listen_loop(duration):
             print("⏳ Waiting...", flush=True)
 
 
+def _is_disconnect_error(e):
+    """True if an exception denotes the link dropping (common when a write makes
+    the peripheral reboot/warp): dbus socket closed (EOFError), BleakError
+    'disconnected', 'not connected', etc."""
+    if isinstance(e, EOFError):
+        return True
+    s = f"{type(e).__name__}: {e}".lower()
+    return any(k in s for k in ("disconnect", "not connected", "eoferror",
+                                "connection reset", "transport not"))
+
+
 async def write_char(client, handle, uuid, data, hex_data=False, listen=False,
                      no_response=False, duration=0):
     kind, obj = resolve(client, handle, uuid)
@@ -1255,10 +1266,17 @@ async def write_char(client, handle, uuid, data, hex_data=False, listen=False,
         except Exception as e:
             print(f"[WARNING] subscription failed: {e}")
 
-    if kind == "desc":
-        await client.write_gatt_descriptor(obj.handle, value)
-    else:
-        await client.write_gatt_char(obj, value, response=not no_response)
+    try:
+        if kind == "desc":
+            await client.write_gatt_descriptor(obj.handle, value)
+        else:
+            await client.write_gatt_char(obj, value, response=not no_response)
+    except Exception as e:  # noqa: BLE001
+        if _is_disconnect_error(e):
+            print("[INFO] Link dropped on write — the device likely rebooted "
+                  "(expected for a 'warp'/goto that restarts it). Write was delivered.")
+            return
+        raise
     print("Write succeeded.")
 
     if subscribed:
@@ -2160,16 +2178,24 @@ def _json_probe(res, show_values):
 
 
 @contextlib.asynccontextmanager
-async def _bluez_pairing_agent():
-    """On Linux/BlueZ, temporarily register a NoInputNoOutput pairing agent and
-    make it the default, so pairing negotiates Just Works instead of the desktop
-    agent's authenticated (Passkey / Numeric Comparison) flow — which otherwise
-    makes 'pair' fail with AuthenticationFailed against a Just Works peripheral.
+async def _bluez_pairing_agent(passkey=None):
+    """On Linux/BlueZ, temporarily register a pairing agent and make it the
+    default, so pairing uses our policy instead of the desktop agent.
+
+    passkey=None  -> NoInputNoOutput capability: negotiates **Just Works** (the
+                     default; avoids AuthenticationFailed on a Just Works peer).
+    passkey=<int> -> KeyboardOnly capability: BlueZ asks us for the passkey on a
+                     **Passkey Entry** pairing and we return this value (e.g. 0
+                     for PIN "0000"). Lets 'read --pair --passkey 0' reach a
+                     characteristic gated behind an authenticated bond.
     Best-effort: if D-Bus/BlueZ is unavailable or refuses, pairing proceeds with
     the system default agent."""
     if not IS_LINUX:
         yield None
         return
+    capability = "NoInputNoOutput" if passkey is None else "KeyboardOnly"
+    pin_str = "0000" if passkey is None else str(int(passkey)).zfill(6)
+    pass_val = 0 if passkey is None else int(passkey)
     try:
         from dbus_fast.aio import MessageBus
         from dbus_fast.service import ServiceInterface, method
@@ -2186,13 +2212,13 @@ async def _bluez_pairing_agent():
             pass
         @method()
         def RequestPinCode(self, device: 'o') -> 's':  # noqa: N802
-            return "0000"
+            return pin_str
         @method()
         def DisplayPinCode(self, device: 'o', pincode: 's'):  # noqa: N802
             pass
         @method()
         def RequestPasskey(self, device: 'o') -> 'u':  # noqa: N802
-            return 0
+            return pass_val
         @method()
         def DisplayPasskey(self, device: 'o', passkey: 'u', entered: 'q'):  # noqa: N802
             pass
@@ -2218,11 +2244,14 @@ async def _bluez_pairing_agent():
         bus.export(path, _Agent())
         intro = await bus.introspect("org.bluez", "/org/bluez")
         mgr = bus.get_proxy_object("org.bluez", "/org/bluez", intro).get_interface("org.bluez.AgentManager1")
-        await mgr.call_register_agent(path, "NoInputNoOutput")
+        await mgr.call_register_agent(path, capability)
         with contextlib.suppress(Exception):
             await mgr.call_request_default_agent(path)
         registered = True
-        print("[INFO] Just Works pairing agent active (NoInputNoOutput).")
+        if passkey is None:
+            print("[INFO] Just Works pairing agent active (NoInputNoOutput).")
+        else:
+            print(f"[INFO] Passkey pairing agent active (KeyboardOnly, passkey={pass_val:06d}).")
     except Exception as e:  # noqa: BLE001
         print(f"[INFO] Could not register a NoInputNoOutput agent ({e}); "
               "using the system default agent (Just Works pairing may fail on desktops).")
@@ -2375,7 +2404,7 @@ async def _bluez_free_held_device(address, iface="0"):
                 bus.disconnect()
 
 
-async def pair(client, backend="bleak", suggest_reaudit=True):
+async def pair(client, backend="bleak", suggest_reaudit=True, passkey=None):
     """Starts SMP pairing. The negotiation (Just Works / Passkey / LE Secure
     Connections) is handled by the device and the system; we report the result.
     Once paired, the link is encrypted: re-running 'audit' shows what becomes
@@ -2387,7 +2416,7 @@ async def pair(client, backend="bleak", suggest_reaudit=True):
               "bleak backend (default), or 'bluetoothctl pair <mac>' on Linux.")
         return None
     try:
-        async with _bluez_pairing_agent():
+        async with _bluez_pairing_agent(passkey=passkey):
             ok = await client.pair()
     except NotImplementedError:
         print("[INFO] This platform does not handle pairing via bleak "
@@ -3243,7 +3272,7 @@ async def run_command(client, args, handle, uuid):
                 return
         await _audit_connected(client, args, levels)
     elif args.command == "pair":
-        await pair(client, backend=args.backend)
+        await pair(client, backend=args.backend, passkey=getattr(args, "passkey", None))
     elif args.command == "unpair":
         await unpair(client, backend=args.backend, iface=args.iface)
 
@@ -3666,6 +3695,10 @@ def build_parser():
     info_p.add_argument("--pair", action="store_true",
                         help="Pair (SMP) first so link-encrypted characteristics are readable, "
                              "then unpair at the end (temporary bond; Linux/bleak).")
+    info_p.add_argument("--passkey", type=lambda s: int(s), metavar="PIN",
+                        help="With --pair: pair via Passkey Entry using this PIN (e.g. --passkey 0 "
+                             "for \"0000\"); registers a KeyboardOnly agent (Linux/BlueZ). "
+                             "Without it, --pair uses Just Works.")
 
     read_p = sub.add_parser("read", help="Read a characteristic or a descriptor")
     read_p.add_argument("mac")
@@ -3674,6 +3707,9 @@ def build_parser():
     read_p.add_argument("--pair", action="store_true",
                         help="Pair (SMP) first to reach a link-encrypted characteristic, then "
                              "unpair at the end (temporary bond; Linux/bleak).")
+    read_p.add_argument("--passkey", type=lambda s: int(s), metavar="PIN",
+                        help="With --pair: Passkey Entry pairing with this PIN (e.g. --passkey 0 "
+                             "for \"0000\"); KeyboardOnly agent (Linux/BlueZ). Default: Just Works.")
 
     write_p = sub.add_parser("write", help="Write to a characteristic or a descriptor")
     write_p.add_argument("mac")
@@ -3697,6 +3733,9 @@ def build_parser():
 
     pair_p = sub.add_parser("pair", help="Pair (SMP): encrypt the link to reach the protected characteristics")
     pair_p.add_argument("mac")
+    pair_p.add_argument("--passkey", type=lambda s: int(s), metavar="PIN",
+                        help="Pair via Passkey Entry with this PIN (e.g. --passkey 0 for \"0000\"); "
+                             "registers a KeyboardOnly agent (Linux/BlueZ). Default: Just Works.")
 
     unpair_p = sub.add_parser("unpair", help="Remove the pairing/bonding with the device")
     unpair_p.add_argument("mac")
@@ -3861,7 +3900,8 @@ async def main(args):
 
         if pair_requested:
             print("── temporary pairing (--pair) ──")
-            await pair(client, backend=args.backend, suggest_reaudit=False)
+            await pair(client, backend=args.backend, suggest_reaudit=False,
+                       passkey=getattr(args, "passkey", None))
 
         if args.command == "shell":
             await shell(client, args.mac, backend=args.backend)
@@ -3912,7 +3952,11 @@ def cli():
         asyncio.run(main(args))
     except KeyboardInterrupt:
         print("\nStopped by the user.")
-    except BLE_ERRORS + (TimeoutError, OSError) as e:
+    except BLE_ERRORS + (TimeoutError, OSError, EOFError) as e:
+        if _is_disconnect_error(e):
+            print("[INFO] Link dropped — the device may have rebooted (expected after "
+                  "a 'warp'/goto). Reconnect to continue.")
+            return
         print(f"Error: {e}")
         _maybe_stale_bond_hint(args, e)
         sys.exit(1)

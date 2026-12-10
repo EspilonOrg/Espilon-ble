@@ -571,6 +571,13 @@ both cases, with `--backend bluepy` on Linux, the tool still listens to
 unsolicited notifications. Giving the CCCD handle also works, the tool
 goes back up to its characteristic.
 
+With `--backend bluepy`, the notification **dispatch is tolerant of the handle**:
+some firmwares emit the notify/indicate on the characteristic's *declaration*
+handle (value − 1) rather than the value handle. The tool matches the nearest
+active subscription instead of dropping the payload — this is also used by
+`write --listen` to catch an indication a device fires in response to a write
+(e.g. a fuzz-triggered flag).
+
 ---
 
 ### brute: try a range of values
@@ -824,10 +831,12 @@ readable, so this is the recommended one-shot.
   **stale bond**: that happens when the peripheral was reset and cleared its keys
   while the host kept the old bond — the host and device no longer match, so the
   device drops the link. The tool prints the exact `unpair` command to run.
-- **Authenticated (MITM) pairing** — Passkey / Numeric Comparison — still needs
-  user interaction (entering a Passkey / confirming a number), which a
-  NoInputNoOutput agent cannot provide; use an interactive `bluetoothctl` agent for
-  those. **Just Works** is the automatic case the tool handles.
+- **Authenticated (MITM) Passkey pairing** — add `--passkey <PIN>` to `pair`,
+  `read --pair` or `info --pair`: the tool registers a **KeyboardOnly** agent and
+  supplies that PIN on a **Passkey Entry** pairing, reaching a characteristic
+  gated behind an authenticated (MITM) bond. Example: `read <mac> 0x2c --pair
+  --passkey 0` (PIN `0000`). Without `--passkey`, pairing uses **Just Works**
+  (NoInputNoOutput agent). Numeric Comparison is auto-confirmed by the agent.
 - **Backend.** Pairing goes through **bleak** (default, Windows and Linux). With
   `--backend bluepy`, the tool does not handle it and refers you to `bluetoothctl`.
 - **The negotiated SMP *mode*** (Just Works / Passkey, LE Secure Connections vs

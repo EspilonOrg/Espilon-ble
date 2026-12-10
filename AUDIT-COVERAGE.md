@@ -57,6 +57,7 @@ Priorities: **P1** core of the audit · **P2** convenience/depth · **P3** advan
 | Pair / unpair | ✅ | `pair` / `unpair` (NoInputNoOutput agent → Just Works succeeds on desktop; `unpair` reports the real bond state) |
 | Diff of chars unlocked by the encrypted link | ✅ | `audit pairing` (reliable: RemoveDevice + fresh-process after-pass) |
 | Temporary bond to read a protected char | ✅ | `read --pair` / `info --pair` (pair → read → unpair) |
+| **Active Passkey-Entry pairing** (not just Just Works) | ✅ | `--pair --passkey <PIN>` (KeyboardOnly agent; reaches MITM-gated chars) |
 | Clean refusal + `bluetoothctl` recipe if backend without SMP | ✅ | bluepy → enriched message |
 | **Pairing method** (Just Works / Passkey / Numeric Comparison) | ✅ | `audit pairing --smp` (btmon) |
 | **LE Secure Connections vs Legacy**, negotiated key size | ✅ | `audit pairing --smp` (btmon) |
@@ -71,6 +72,7 @@ Priorities: **P1** core of the audit · **P2** convenience/depth · **P3** advan
 | Capability | State | Cmd / lead |
 |---|---|---|
 | Subscribe and capture | ✅ | `listen` |
+| **Unsolicited notifications/indications without a CCCD** | ✅ | `--backend bluepy` (tolerant dispatch: catches notifies on the declaration handle too) |
 | Hex + ASCII decoding, timestamping | 🟡 | enrich the display |
 | **Multiple characteristics** in a single session | ✅ | `listen <mac> 0xAA 0xBB …` (accepts several handles/UUIDs in one connection) |
 | Frequency stats / file log | ⬜ P3 | `listen --log` |

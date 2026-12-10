@@ -273,8 +273,16 @@ class BluepyClient:
 
     # -- notifications
     def _dispatch(self, value_handle, data):
-        sub = self._subs.get(value_handle)
-        if sub is not None:
+        # Normally a notification arrives on the characteristic's value handle.
+        # Some firmwares (e.g. CTF challenges) notify on the DECLARATION handle
+        # (value_handle-1) instead, so fall back to a nearby subscription, then
+        # to any active one, rather than dropping the payload.
+        sub = (self._subs.get(value_handle)
+               or self._subs.get(value_handle + 1)
+               or self._subs.get(value_handle - 1))
+        if sub is None and self._subs:
+            sub = next(iter(self._subs.values()))
+        if sub is not None and self._loop is not None:
             char, callback = sub
             self._loop.call_soon_threadsafe(callback, char, bytearray(data))
 
