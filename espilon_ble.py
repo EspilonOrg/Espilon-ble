@@ -1604,6 +1604,29 @@ async def _reconnect(client, attempts=2):
     return getattr(client, "is_connected", False)
 
 
+async def _connect_with_retry(client, args, adapter_kw):
+    """Open the connection, retrying `--retry` times if the device is not
+    reachable yet (e.g. it just rebooted after a warp/goto). Between tries it
+    rescans (bleak) so BlueZ rediscovers the device, then waits `--retry-delay`."""
+    attempts = max(1, getattr(args, "retry", 1))
+    delay = getattr(args, "retry_delay", 2.0)
+    for i in range(1, attempts + 1):
+        try:
+            await client.connect()
+            return
+        except Exception as e:  # noqa: BLE001
+            if i >= attempts:
+                raise
+            print(f"[INFO] connect attempt {i}/{attempts} failed ({type(e).__name__}); "
+                  f"the device may be rebooting — rescanning and retrying in {delay:g}s…",
+                  flush=True)
+            if args.backend != "bluepy":
+                with contextlib.suppress(Exception):
+                    await scan_bleak(min(delay, 8) or 3, adapter_kw,
+                                     passive=not getattr(args, "active", False))
+            await asyncio.sleep(delay)
+
+
 async def _audit_pass(client, chars, probe_write, write_payload, show_values,
                       reconnect_on_drop=False):
     """One probing pass over already-resolved characteristics. Returns (rows, records).
@@ -3742,6 +3765,15 @@ def build_parser():
     parser.add_argument("--iface", default="0", help="Linux Bluetooth interface: 0, hci0 or /dev/hci0 (default: 0)")
     parser.add_argument("--mtu", type=int, help="Desired MTU (set with bluepy; with bleak, only the negotiated MTU is shown)")
     parser.add_argument("--no-cache", action="store_true", help="Windows: ignore the GATT cache")
+    parser.add_argument("--fresh", action="store_true",
+                        help="Linux/BlueZ: purge the cached GATT (RemoveDevice) and rescan before "
+                             "connecting, forcing fresh service discovery. Use it when a device "
+                             "changes its GATT between connections (handles would otherwise be stale).")
+    parser.add_argument("--retry", type=int, default=1, metavar="N",
+                        help="Connection attempts if the device is not reachable yet, e.g. just "
+                             "after a reboot (default: 1 = no retry). Rescans and waits between tries.")
+    parser.add_argument("--retry-delay", type=float, default=2.0, dest="retry_delay", metavar="S",
+                        help="Seconds between connection retries (default: 2).")
     parser.add_argument("--connect-timeout", type=float, default=20, help="Connection timeout (default: 20s)")
 
     sub = parser.add_subparsers(dest="command", required=True)
@@ -3976,8 +4008,19 @@ async def main(args):
     # Free it first so it re-advertises — no manual 'bluetoothctl disconnect' needed.
     await _bluez_free_held_device(args.mac, args.iface)
 
+    # --fresh: drop BlueZ's cached GATT so a device that changed its services
+    # between connections (e.g. a CTF that swaps GATT servers) isn't read with
+    # stale handles. RemoveDevice forgets the device, so rescan to find it again.
+    if getattr(args, "fresh", False) and IS_LINUX and args.backend != "bluepy":
+        print("[INFO] --fresh: purging the BlueZ GATT cache (RemoveDevice) and rescanning…")
+        await _bluez_remove_device(args.mac, args.iface)
+        with contextlib.suppress(Exception):
+            await scan_bleak(min(8, args.connect_timeout) or 5, adapter_kw,
+                             passive=not getattr(args, "active", False))
+
     pair_requested = getattr(args, "pair", False)  # 'read'/'info' --pair: temporary bond
-    async with client:
+    await _connect_with_retry(client, args, adapter_kw)
+    try:
         if args.mtu is not None:
             if args.mtu == client.mtu_size:
                 print(f"[INFO] MTU : {client.mtu_size}")
@@ -3998,10 +4041,13 @@ async def main(args):
             await report(client, args, report_adv)
         else:
             await run_command(client, args, handle, uuid)
+    finally:
+        with contextlib.suppress(Exception):
+            await client.disconnect()
 
     if pair_requested:
         # Unpair OUTSIDE the connection: bleak's unpair tears down the D-Bus bus,
-        # which would otherwise break the 'async with client' exit.
+        # which would otherwise break the connection teardown above.
         print("── removing the temporary bond (--pair) ──")
         await unpair(client, backend=args.backend, iface=args.iface)
 

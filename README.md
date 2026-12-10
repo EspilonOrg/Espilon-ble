@@ -206,6 +206,9 @@ python espilon_ble.py --no-cache info AC:EB:E6:DA:26:8A
 | `--backend bleak\|bluepy` | BLE stack used (default: `bleak`). `bluepy` is only accepted on Linux, see [backends](#backends-bleak-or-bluepy). |
 | `--connect-timeout SECONDS` | Maximum connection delay (default: 20 s). |
 | `--no-cache` | Windows: ignore the GATT cache and rediscover services. Useful after reflashing a device whose GATT table has changed. |
+| `--fresh` | **Linux/BlueZ:** purge the cached GATT (`RemoveDevice`) and rescan before connecting, forcing fresh service discovery. Use it when a device **changes its GATT between connections** (e.g. a CTF that swaps GATT servers) — otherwise BlueZ may serve stale handles. Removes the need for a manual `bluetoothctl remove`. |
+| `--retry N` | Connection attempts if the device isn't reachable yet, e.g. right after a **reboot** (default: `1` = no retry). Between tries it rescans and waits `--retry-delay`. |
+| `--retry-delay S` | Seconds between connection retries (default: `2`). |
 | `--mtu N` | With bluepy: request MTU `N` from the device and display the one it accepts. With bleak: the MTU **cannot** be chosen, the tool displays the negotiated MTU and warns if it differs from `N` (see [limitations](#platform-limitations)). |
 | `--spoof-mac XX:XX:XX:XX:XX:XX` | **Linux only.** Temporarily changes the adapter's MAC address (via `btmgmt`, requires `sudo`). |
 | `--iface 0` | **Linux only.** Adapter to use: `0`, `hci0` or `/dev/hci0` (default: `0`). |
