@@ -58,6 +58,7 @@ Priorities: **P1** core of the audit · **P2** convenience/depth · **P3** advan
 | Diff of chars unlocked by the encrypted link | ✅ | `audit pairing` (reliable: RemoveDevice + fresh-process after-pass) |
 | Temporary bond to read a protected char | ✅ | `read --pair` / `info --pair` (pair → read → unpair) |
 | **Active Passkey-Entry pairing** (not just Just Works) | ✅ | `--pair --passkey <PIN>` (KeyboardOnly agent; reaches MITM-gated chars) |
+| **Passkey brute-force** (online) | 🟡 | `--pair --passkey-brute <digits>` (per-PIN connect+pair+remove, live ETA; slow — offline sniff+`crackle` is the fast path on LE Legacy, cf. J) |
 | Clean refusal + `bluetoothctl` recipe if backend without SMP | ✅ | bluepy → enriched message |
 | **Pairing method** (Just Works / Passkey / Numeric Comparison) | ✅ | `audit pairing --smp` (btmon) |
 | **LE Secure Connections vs Legacy**, negotiated key size | ✅ | `audit pairing --smp` (btmon) |

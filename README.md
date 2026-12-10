@@ -837,6 +837,22 @@ readable, so this is the recommended one-shot.
   gated behind an authenticated (MITM) bond. Example: `read <mac> 0x2c --pair
   --passkey 0` (PIN `0000`). Without `--passkey`, pairing uses **Just Works**
   (NoInputNoOutput agent). Numeric Comparison is auto-confirmed by the agent.
+- **Passkey brute-force (online)** — `read --pair --passkey-brute <DIGITS>` (also on
+  `pair`) tries every PIN of `DIGITS` digits until the target handle becomes
+  readable, printing a **live ETA** from the measured per-attempt cost:
+  ```
+  read <mac> 0x2c --pair --passkey-brute 4
+  [WARNING] ONLINE passkey brute-force over 10000 PIN(s) (4 digits)...
+  [10/10000] ~1.8s/try · elapsed 18s · ETA for the rest ~5h 13m
+  [FOUND] passkey = 0000  (after 1 attempt(s), 4s).
+  ```
+  ⚠️ **Slow by nature**: each PIN is a full connect + SMP pairing + `RemoveDevice`
+  (~2 s), so 4 digits ≈ several hours, and many peripherals **lock out** after
+  repeated failures. For **LE Legacy** pairing the fast path is instead **offline**:
+  sniff one pairing (nRF52840 / Ubertooth) and recover the passkey with
+  [`crackle`](https://github.com/mikeryan/crackle) in well under a second — that
+  needs sniffer hardware (cf. [AUDIT-COVERAGE](AUDIT-COVERAGE.md) dimension J) and
+  does not work against **LE Secure Connections** (ECDH).
 - **Backend.** Pairing goes through **bleak** (default, Windows and Linux). With
   `--backend bluepy`, the tool does not handle it and refers you to `bluetoothctl`.
 - **The negotiated SMP *mode*** (Just Works / Passkey, LE Secure Connections vs
